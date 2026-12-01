@@ -47,6 +47,7 @@ class BRSC : public BatKey { protected: SMC_RESULT readAccess() override; };
 class CHBI : public BatKey { protected: SMC_RESULT readAccess() override; };
 class CHBV : public BatKey { protected: SMC_RESULT readAccess() override; };
 class CHLC : public BatKey { protected: SMC_RESULT readAccess() override; };
+class CHNC : public BatKey { protected: SMC_RESULT readAccess() override; };
 
 //TODO: implement these
 // class D0IR : public BatKey { using BatKey::BatKey; protected: SMC_RESULT readAccess() override; };
