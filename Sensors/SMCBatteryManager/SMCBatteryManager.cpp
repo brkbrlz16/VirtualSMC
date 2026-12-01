@@ -118,8 +118,11 @@ bool SMCBatteryManager::start(IOService *provider) {
 	VirtualSMCAPI::addKey(KeyCHBI, vsmcPlugin.data, VirtualSMCAPI::valueWithUint16(0, new CHBI));
 	VirtualSMCAPI::addKey(KeyCHBV, vsmcPlugin.data, VirtualSMCAPI::valueWithUint16(8000, new CHBV));
 	VirtualSMCAPI::addKey(KeyCHLC, vsmcPlugin.data, VirtualSMCAPI::valueWithUint8(1, new CHLC));
+	// EXPERIMENT: powerd logs "Invalid notChargingReason"; expose CHNC (type/bits are a guess, value 0 = no reason).
 	VirtualSMCAPI::addKey(KeyCHNC, vsmcPlugin.data, VirtualSMCAPI::valueWithUint32(0, new CHNC));
-	
+	// powerd's getTlcCounter reads ChargerData.TimeChargingThermallyLimited (SMC key CHTC, 4 bytes); nil makes it skip the charging-state update.
+	VirtualSMCAPI::addKey(KeyCHTC, vsmcPlugin.data, VirtualSMCAPI::valueWithUint32(0));
+
 	if (getKernelVersion() >= KernelVersion::BigSur) {
 		for (size_t i = 0; i < batCount; i++) {
 			VirtualSMCAPI::addKey(KeyBC1V(i+1), vsmcPlugin.data, VirtualSMCAPI::valueWithUint16(defaultBatteryCellVoltage));
