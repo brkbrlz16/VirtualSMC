@@ -230,8 +230,38 @@ SMC_RESULT CHLC::readAccess() {
 }
 
 SMC_RESULT CHNC::readAccess() {
-	// EXPERIMENT: value 0 for now. Bit meanings are unknown, so none are invented.
-	memset(data, 0, size);
+	// EXPERIMENT v2: NotChargingReason values observed in third-party ioreg dumps (unverified on Tahoe):
+	//   0 = charging, 128 (bit 7) = no adapter, 4 = AC attached and full, 16777216 (bit 24) = charge limit hold.
+	enum : uint32_t {
+		ReasonNone     = 0,
+		ReasonFull     = 4,
+		ReasonNoAdapter = 128,
+		ReasonLimit    = 1U << 24
+	};
+
+	uint32_t reason = ReasonNone;
+	IOSimpleLockLock(BatteryManager::getShared()->stateLock);
+	if (!BatteryManager::getShared()->externalPowerConnected()) {
+		reason = ReasonNoAdapter;
+	} else if (BatteryManager::getShared()->batteriesCount > 0 &&
+			   BatteryManager::getShared()->state.btInfo[0].connected &&
+			   (BatteryManager::getShared()->state.btInfo[0].state.state & ACPIBattery::BSTStateMask) == ACPIBattery::BSTNotCharging) {
+		auto &st = BatteryManager::getShared()->state.btInfo[0].state;
+		bool known = st.lastFullChargeCapacity > 0 &&
+			st.lastFullChargeCapacity != BatteryInfo::ValueUnknown &&
+			st.lastFullChargeCapacity <= BatteryInfo::ValueMax &&
+			st.remainingCapacity > 0 &&
+			st.remainingCapacity != BatteryInfo::ValueUnknown &&
+			st.remainingCapacity <= BatteryInfo::ValueMax;
+		if (known && st.remainingCapacity * 100U >= st.lastFullChargeCapacity * 98U)
+			reason = ReasonFull;
+		else if (known)
+			reason = ReasonLimit;
+	}
+	IOSimpleLockUnlock(BatteryManager::getShared()->stateLock);
+
+	uint32_t *ptr = reinterpret_cast<uint32_t *>(data);
+	*ptr = OSSwapHostToBigInt32(reason);
 	return SmcSuccess;
 }
 
