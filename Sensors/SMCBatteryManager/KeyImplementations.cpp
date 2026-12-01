@@ -221,11 +221,17 @@ SMC_RESULT CHLC::readAccess() {
 		BatteryManager::getShared()->state.btInfo[0].state.remainingCapacity > 0 &&
 		BatteryManager::getShared()->state.btInfo[0].state.remainingCapacity != BatteryInfo::ValueUnknown &&
 		BatteryManager::getShared()->state.btInfo[0].state.remainingCapacity <= BatteryInfo::ValueMax &&
-		BatteryManager::getShared()->state.btInfo[0].state.remainingCapacity >= BatteryManager::getShared()->state.btInfo[0].state.lastFullChargeCapacity)
+		BatteryManager::getShared()->state.btInfo[0].state.remainingCapacity * 100 >= BatteryManager::getShared()->state.btInfo[0].state.lastFullChargeCapacity * 98U)
 		data[0] = 2;
 	else
 		data[0] = 1;
 	IOSimpleLockUnlock(BatteryManager::getShared()->stateLock);
+	return SmcSuccess;
+}
+
+SMC_RESULT CHNC::readAccess() {
+	// EXPERIMENT: value 0 for now. Bit meanings are unknown, so none are invented.
+	memset(data, 0, size);
 	return SmcSuccess;
 }
 
