@@ -118,7 +118,8 @@ bool SMCBatteryManager::start(IOService *provider) {
 	VirtualSMCAPI::addKey(KeyCHBI, vsmcPlugin.data, VirtualSMCAPI::valueWithUint16(0, new CHBI));
 	VirtualSMCAPI::addKey(KeyCHBV, vsmcPlugin.data, VirtualSMCAPI::valueWithUint16(8000, new CHBV));
 	VirtualSMCAPI::addKey(KeyCHLC, vsmcPlugin.data, VirtualSMCAPI::valueWithUint8(1, new CHLC));
-
+	VirtualSMCAPI::addKey(KeyCHNC, vsmcPlugin.data, VirtualSMCAPI::valueWithUint32(0, new CHNC));
+	
 	if (getKernelVersion() >= KernelVersion::BigSur) {
 		for (size_t i = 0; i < batCount; i++) {
 			VirtualSMCAPI::addKey(KeyBC1V(i+1), vsmcPlugin.data, VirtualSMCAPI::valueWithUint16(defaultBatteryCellVoltage));
