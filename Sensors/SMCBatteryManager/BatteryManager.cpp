@@ -365,9 +365,22 @@ void BatteryManager::probeChargeLimit() {
 	chargeLimitSupported = true;
 	chargeLimitStatus = "supported, waiting for macOS";
 	SYSLOG("chls", "firmware charge thresholds found, current start %u stop %u", start, stop);
+
+	uint32_t test = 0;
+	if (lilu_get_boot_args("sbatchlstest", &test, sizeof(test)) && test >= 50 && test <= 100) {
+		chargeLimitTestActive = true;
+		chargeLimitTestValue = test;
+		chargeLimitStatus = "test mode, applying sbatchlstest";
+		atomic_store_explicit(&pendingChargeLimit, test, memory_order_relaxed);
+		chargeLimitEventSource->setTimeoutMS(10);
+		SYSLOG("chls", "test mode: applying limit %u from sbatchlstest", test);
+	}
 }
 
 void BatteryManager::requestChargeLimit(uint8_t limit, uint8_t flags) {
+	// In test mode the boot argument owns the firmware thresholds for this boot.
+	if (chargeLimitTestActive)
+		return;
 	atomic_store_explicit(&pendingChargeLimit, static_cast<uint32_t>(limit) | (static_cast<uint32_t>(flags) << 8), memory_order_relaxed);
 	if (chargeLimitEventSource)
 		chargeLimitEventSource->setTimeoutMS(10);
@@ -389,7 +402,7 @@ void BatteryManager::applyChargeLimit() {
 	lastRequestLimit = limit;
 	lastRequestFlags = flags;
 
-	if (!enable && firmwareLimitAtBoot && !chargeLimitAppliedByMacOS) {
+	if (!enable && firmwareLimitAtBoot && !chargeLimitAppliedByMacOS && !chargeLimitTestActive) {
 		// Do not wipe a limit set from Windows or the firmware just because macOS has none configured.
 		chargeLimitStatus = "macOS asked for no limit, kept limit set outside macOS";
 		updateChargeLimitProperty();
@@ -413,7 +426,10 @@ void BatteryManager::applyChargeLimit() {
 		firmwareNowStart = curStart;
 		firmwareNowStop = curStop;
 		if ((curStart == start && curStop == stop) || (!enable && curStop == NoLimitStop)) {
-			chargeLimitStatus = enable ? "limit already set, nothing written" : "no limit active, nothing written";
+			if (chargeLimitTestActive)
+				chargeLimitStatus = enable ? "test limit already set" : "test: already at fixed 100%";
+			else
+				chargeLimitStatus = enable ? "limit already set, nothing written" : "no limit active, nothing written";
 			updateChargeLimitProperty();
 			IOLockUnlock(mainLock);
 			return;
@@ -432,7 +448,10 @@ void BatteryManager::applyChargeLimit() {
 	lastWriteOk = ok;
 	firmwareNowStart = nowStart;
 	firmwareNowStop = nowStop;
-	chargeLimitStatus = ok ? (enable ? "limit applied" : "limit cleared") : "write failed";
+	if (chargeLimitTestActive)
+		chargeLimitStatus = ok ? (enable ? "test limit applied" : "test: fixed 100% restored") : "test write failed";
+	else
+		chargeLimitStatus = ok ? (enable ? "limit applied" : "limit cleared") : "write failed";
 	updateChargeLimitProperty();
 	IOLockUnlock(mainLock);
 
@@ -486,6 +505,7 @@ void BatteryManager::updateChargeLimitProperty() {
 	setNum("LastWriteFallbackResult", static_cast<uint32_t>(lastWriteFallbackResult));
 	setNum("FirmwareStart", firmwareNowStart);
 	setNum("FirmwareStop", firmwareNowStop);
+	setNum("TestLimit", chargeLimitTestValue);
 
 	chargeLimitStatusService->setProperty("ChargeLimit", dict);
 	dict->release();

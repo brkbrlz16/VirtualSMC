@@ -496,7 +496,7 @@ uint16_t ACPIBattery::calculateBatteryStatus() {
 				batteryInfo->state.remainingCapacity > 0 &&
 				batteryInfo->state.remainingCapacity != BatteryInfo::ValueUnknown &&
 				batteryInfo->state.remainingCapacity <= BatteryInfo::ValueMax &&
-				batteryInfo->state.remainingCapacity * 100U >= batteryInfo->state.lastFullChargeCapacity * 98U)
+				batteryInfo->state.remainingCapacity * 100U >= batteryInfo->state.lastFullChargeCapacity * 95U)
 				value |= kBFullyChargedStatusBit;
 			value |= kBTerminateChargeAlarmBit;
 		}

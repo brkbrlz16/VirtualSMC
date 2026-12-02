@@ -243,6 +243,13 @@ private:
 	bool chargeLimitAppliedByMacOS {false};
 
 	/**
+	 *  Test mode from the sbatchlstest=N boot argument: applies N once at boot and ignores
+	 *  macOS requests for the rest of the boot. N = 100 restores the fixed 100% setting.
+	 */
+	bool chargeLimitTestActive {false};
+	uint32_t chargeLimitTestValue {0};
+
+	/**
 	 *  Hysteresis between stop and start thresholds in percent
 	 */
 	static constexpr uint8_t ChargeLimitHysteresis = 5;
