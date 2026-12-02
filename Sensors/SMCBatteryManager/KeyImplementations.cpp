@@ -236,7 +236,9 @@ SMC_RESULT CHNC::readAccess() {
 		ReasonNone     = 0,
 		ReasonFull     = 4,
 		ReasonNoAdapter = 128,
-		ReasonLimit    = 1U << 24
+		ReasonLimit    = 1U << 24,
+		// powerd's charging state logic shows "Charging On Hold" when bit 14 is set and it owns no hold reason itself.
+		ReasonOnHold   = 1U << 14
 	};
 
 	uint32_t reason = ReasonNone;
@@ -256,12 +258,12 @@ SMC_RESULT CHNC::readAccess() {
 		if (known && st.remainingCapacity * 100U >= st.lastFullChargeCapacity * 95U)
 			reason = ReasonFull;
 		else if (known)
-			reason = ReasonLimit;
+			reason = ReasonLimit | ReasonOnHold;
 	} else if (BatteryManager::getShared()->batteriesCount > 0 &&
 			   BatteryManager::getShared()->state.btInfo[0].connected &&
 			   (BatteryManager::getShared()->state.btInfo[0].state.state & ACPIBattery::BSTStateMask) == ACPIBattery::BSTDischarging) {
 		// Adapter connected but the battery discharges: the EC drains down to a charge limit set below the current level.
-		reason = ReasonLimit;
+		reason = ReasonLimit | ReasonOnHold;
 	}
 	IOSimpleLockUnlock(BatteryManager::getShared()->stateLock);
 
