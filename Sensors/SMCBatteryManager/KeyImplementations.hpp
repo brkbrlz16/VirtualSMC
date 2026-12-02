@@ -48,6 +48,7 @@ class CHBI : public BatKey { protected: SMC_RESULT readAccess() override; };
 class CHBV : public BatKey { protected: SMC_RESULT readAccess() override; };
 class CHLC : public BatKey { protected: SMC_RESULT readAccess() override; };
 class CHNC : public BatKey { protected: SMC_RESULT readAccess() override; };
+class CHLS : public BatKey { public: SMC_RESULT update(const SMC_DATA *src) override; };
 
 //TODO: implement these
 // class D0IR : public BatKey { using BatKey::BatKey; protected: SMC_RESULT readAccess() override; };

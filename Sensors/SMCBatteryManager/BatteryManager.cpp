@@ -283,6 +283,19 @@ bool BatteryManager::probe() {
 			SYSLOG("bmgr", "failed to add timer event source");
 			success = false;
 		}
+
+		// Optional: charge limit support must never block the battery manager from working.
+		if (success) {
+			chargeLimitEventSource = IOTimerEventSource::timerEventSource(this, [](OSObject *object, IOTimerEventSource *sender) {
+				auto bm = OSDynamicCast(BatteryManager, object);
+				if (bm)
+					bm->applyChargeLimit();
+			});
+			if (!chargeLimitEventSource || workloop->addEventSource(chargeLimitEventSource) != kIOReturnSuccess) {
+				SYSLOG("chls", "failed to create charge limit event source, charge limit disabled");
+				OSSafeReleaseNULL(chargeLimitEventSource);
+			}
+		}
 		
 		// timerEventSource must exist before adding ACPI notification handler
 		if (success && (!findBatteries() || !findACAdapters())) {
@@ -310,7 +323,76 @@ void BatteryManager::start() {
 		checkDevices();
 		initialCheckDevices = true;
 	}
+	if (!chargeLimitProbed) {
+		probeChargeLimit();
+		chargeLimitProbed = true;
+	}
 	IOLockUnlock(mainLock);
+}
+
+void BatteryManager::probeChargeLimit() {
+	if (checkKernelArgument("-sbatnochls")) {
+		SYSLOG("chls", "charge limit support disabled by -sbatnochls");
+		return;
+	}
+
+	if (batteriesCount == 0 || !chargeLimitEventSource)
+		return;
+
+	uint8_t start = 0, stop = 0;
+	if (!batteries[0].getChargeThresholds(start, stop)) {
+		SYSLOG("chls", "no firmware charge threshold method (\\GBTT or CGBT) found, charge limit not published");
+		return;
+	}
+
+	bootChargeStart = start;
+	bootChargeStop = stop;
+	firmwareLimitAtBoot = stop > 0 && stop < 100;
+	chargeLimitSupported = true;
+	SYSLOG("chls", "firmware charge thresholds found, current start %u stop %u", start, stop);
+}
+
+void BatteryManager::requestChargeLimit(uint8_t limit, uint8_t flags) {
+	atomic_store_explicit(&pendingChargeLimit, static_cast<uint32_t>(limit) | (static_cast<uint32_t>(flags) << 8), memory_order_relaxed);
+	if (chargeLimitEventSource)
+		chargeLimitEventSource->setTimeoutMS(10);
+}
+
+void BatteryManager::applyChargeLimit() {
+	uint32_t value = atomic_load_explicit(&pendingChargeLimit, memory_order_relaxed);
+	uint8_t limit = value & 0xFF;
+	uint8_t flags = (value >> 8) & 0xFF;
+	bool enable = limit > 0 && limit < 100;
+
+	IOLockLock(mainLock);
+	if (!chargeLimitSupported || batteriesCount == 0) {
+		IOLockUnlock(mainLock);
+		return;
+	}
+
+	if (!enable && firmwareLimitAtBoot && !chargeLimitAppliedByMacOS) {
+		// Do not wipe a limit set from Windows or the firmware just because macOS has none configured.
+		IOLockUnlock(mainLock);
+		SYSLOG("chls", "macOS requested no limit (flags 0x%02X), keeping limit set outside macOS (start %u stop %u)",
+			   flags, bootChargeStart, bootChargeStop);
+		return;
+	}
+
+	uint8_t start = 0, stop = 100;
+	if (enable) {
+		stop = limit;
+		start = limit > ChargeLimitHysteresis ? limit - ChargeLimitHysteresis : 0;
+	}
+
+	bool ok = batteries[0].setChargeThresholds(start, stop);
+	uint8_t nowStart = 0xFF, nowStop = 0xFF;
+	batteries[0].getChargeThresholds(nowStart, nowStop);
+	if (ok && enable)
+		chargeLimitAppliedByMacOS = true;
+	IOLockUnlock(mainLock);
+
+	SYSLOG("chls", "macOS limit %u (flags 0x%02X) -> thresholds start %u stop %u: %s, firmware now reports start %u stop %u",
+		   limit, flags, start, stop, ok ? "ok" : "FAILED", nowStart, nowStop);
 }
 
 bool BatteryManager::batteriesConnected() {

@@ -115,6 +115,24 @@ public:
 	uint16_t calculateBatteryStatus();
 
 	/**
+	 *  Read firmware charge thresholds (Huawei-style \\GBTT, or CGBT under the battery device).
+	 *
+	 *  @param start  charging resumes below this percentage
+	 *  @param stop   charging stops at this percentage (0 or 100 means no limit)
+	 *
+	 *  @return true when the firmware method exists and returned a valid buffer
+	 */
+	bool getChargeThresholds(uint8_t &start, uint8_t &stop);
+
+	/**
+	 *  Write firmware charge thresholds (Huawei-style \\SBTT, or CSBT under the battery device).
+	 *  start 0 and stop 100 disables the limit.
+	 *
+	 *  @return true on success
+	 */
+	bool setChargeThresholds(uint8_t start, uint8_t stop);
+
+	/**
 	 *  Supplement info config
 	 */
 	int32_t supplementConfig {-1};
@@ -158,6 +176,18 @@ private:
 	static constexpr const char *AcpiBatteryStatus        = "_BST";
 	static constexpr const char *AcpiBatteryInfoSup       = "CBIS";
 	static constexpr const char *AcpiBatteryStatusSup     = "CBSS";
+	static constexpr const char *AcpiGetChargeThresholds    = "\\GBTT";
+	static constexpr const char *AcpiSetChargeThresholds    = "\\SBTT";
+	static constexpr const char *AcpiGetChargeThresholdsSup = "CGBT";
+	static constexpr const char *AcpiSetChargeThresholdsSup = "CSBT";
+
+	/**
+	 *  Evaluate a firmware charge-threshold method with an 8-byte buffer argument.
+	 *  Tries the absolute name first, then the optional method under the battery device.
+	 *
+	 *  @return returned buffer (retained) or nullptr
+	 */
+	OSData *evaluateThresholdMethod(const char *name, const char *fallback, const uint8_t (&arg)[8]);
 
 	/**
 	 *  Battery Static Information pack layout

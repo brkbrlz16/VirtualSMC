@@ -265,6 +265,13 @@ SMC_RESULT CHNC::readAccess() {
 	return SmcSuccess;
 }
 
+SMC_RESULT CHLS::update(const SMC_DATA *src) {
+	// powerd writes 2 bytes: byte 0 = state of charge limit in percent, byte 1 = flags.
+	lilu_os_memcpy(data, src, size);
+	BatteryManager::getShared()->requestChargeLimit(data[0], size > 1 ? data[1] : 0);
+	return SmcSuccess;
+}
+
 SMC_RESULT TB0T::readAccess() {
 	uint16_t *ptr = reinterpret_cast<uint16_t *>(data);
 	IOSimpleLockLock(BatteryManager::getShared()->stateLock);

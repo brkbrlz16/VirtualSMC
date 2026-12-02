@@ -70,6 +70,20 @@ public:
 	void start();
 
 	/**
+	 *  Firmware charge thresholds are available (CHLS key gets published)
+	 */
+	bool chargeLimitSupported {false};
+
+	/**
+	 *  Queue a macOS charge limit request coming from the CHLS SMC key.
+	 *  Safe to call from the SMC access path: the ACPI call runs later on the workloop.
+	 *
+	 *  @param limit  state of charge limit in percent, 0 or >= 100 means no limit
+	 *  @param flags  CHLS flags byte (bit 0 drain, bit 1 no charge to full), logged only
+	 */
+	void requestChargeLimit(uint8_t limit, uint8_t flags);
+
+	/**
 	 *  Power source interest handler type
 	 */
 	using PowerSourceInterestHandler = IOReturn (*)(void *target);
@@ -198,6 +212,44 @@ private:
 	 *  Workloop timer event sources for refresh scheduling
 	 */
 	IOTimerEventSource *timerEventSource {nullptr};
+
+	/**
+	 *  Workloop event source applying charge limits outside of the SMC access path
+	 */
+	IOTimerEventSource *chargeLimitEventSource {nullptr};
+
+	/**
+	 *  Last requested charge limit, limit | (flags << 8)
+	 */
+	_Atomic(uint32_t) pendingChargeLimit;
+
+	/**
+	 *  Charge threshold state found at startup
+	 */
+	bool chargeLimitProbed {false};
+	bool firmwareLimitAtBoot {false};
+	uint8_t bootChargeStart {0};
+	uint8_t bootChargeStop {0};
+
+	/**
+	 *  macOS has set a limit during this boot, so later "no limit" requests are honoured
+	 */
+	bool chargeLimitAppliedByMacOS {false};
+
+	/**
+	 *  Hysteresis between stop and start thresholds in percent
+	 */
+	static constexpr uint8_t ChargeLimitHysteresis = 5;
+
+	/**
+	 *  Detect firmware charge thresholds, must be guarded by mainLock
+	 */
+	void probeChargeLimit();
+
+	/**
+	 *  Apply the pending charge limit through ACPI, runs on the workloop
+	 */
+	void applyChargeLimit();
 
 	/**
 	 *  Initial device check on startup

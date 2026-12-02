@@ -509,3 +509,65 @@ uint16_t ACPIBattery::calculateBatteryStatus() {
 
 	return value;
 }
+
+OSData *ACPIBattery::evaluateThresholdMethod(const char *name, const char *fallback, const uint8_t (&arg)[8]) {
+	if (!device)
+		return nullptr;
+
+	auto param = OSData::withBytes(arg, sizeof(arg));
+	if (!param)
+		return nullptr;
+
+	OSObject *params[] = { param };
+	OSObject *result = nullptr;
+	auto ret = device->evaluateObject(name, &result, params, 1);
+	if (ret != kIOReturnSuccess) {
+		OSSafeReleaseNULL(result);
+		ret = device->evaluateObject(fallback, &result, params, 1);
+	}
+	param->release();
+
+	auto data = OSDynamicCast(OSData, result);
+	if (ret != kIOReturnSuccess || !data) {
+		DBGLOG("chls", "battery %d threshold method %s/%s failed %X", id, name, fallback, ret);
+		OSSafeReleaseNULL(result);
+		return nullptr;
+	}
+
+	return data;
+}
+
+bool ACPIBattery::getChargeThresholds(uint8_t &start, uint8_t &stop) {
+	uint8_t arg[8] {};
+	auto data = evaluateThresholdMethod(AcpiGetChargeThresholds, AcpiGetChargeThresholdsSup, arg);
+	if (!data)
+		return false;
+
+	bool ok = false;
+	if (data->getLength() >= 3) {
+		auto bytes = static_cast<const uint8_t *>(data->getBytesNoCopy());
+		// Byte 0 is the status (0 = success), bytes 1 and 2 are start and stop thresholds.
+		if (bytes[0] == 0) {
+			start = bytes[1];
+			stop = bytes[2];
+			ok = true;
+		}
+	}
+
+	data->release();
+	return ok;
+}
+
+bool ACPIBattery::setChargeThresholds(uint8_t start, uint8_t stop) {
+	// Bytes 0 and 1 are the WMI function ids (unused by the method), bytes 2 and 3 are start and stop.
+	uint8_t arg[8] {};
+	arg[2] = start;
+	arg[3] = stop;
+	auto data = evaluateThresholdMethod(AcpiSetChargeThresholds, AcpiSetChargeThresholdsSup, arg);
+	if (!data)
+		return false;
+
+	bool ok = data->getLength() >= 1 && static_cast<const uint8_t *>(data->getBytesNoCopy())[0] == 0;
+	data->release();
+	return ok;
+}
