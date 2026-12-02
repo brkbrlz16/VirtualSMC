@@ -133,6 +133,13 @@ public:
 	bool setChargeThresholds(uint8_t start, uint8_t stop);
 
 	/**
+	 *  Result codes of the last threshold method evaluation (absolute name, then fallback name).
+	 *  Fallback stays kIOReturnSuccess when it was not needed.
+	 */
+	IOReturn lastThresholdResult {kIOReturnSuccess};
+	IOReturn lastThresholdFallbackResult {kIOReturnSuccess};
+
+	/**
 	 *  Supplement info config
 	 */
 	int32_t supplementConfig {-1};

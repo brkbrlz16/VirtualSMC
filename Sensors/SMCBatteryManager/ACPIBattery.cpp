@@ -511,23 +511,38 @@ uint16_t ACPIBattery::calculateBatteryStatus() {
 }
 
 OSData *ACPIBattery::evaluateThresholdMethod(const char *name, const char *fallback, const uint8_t (&arg)[8]) {
-	if (!device)
+	if (!device) {
+		lastThresholdResult = lastThresholdFallbackResult = kIOReturnNoDevice;
 		return nullptr;
+	}
 
 	auto param = OSData::withBytes(arg, sizeof(arg));
-	if (!param)
+	if (!param) {
+		lastThresholdResult = lastThresholdFallbackResult = kIOReturnNoMemory;
 		return nullptr;
+	}
 
 	OSObject *params[] = { param };
 	OSObject *result = nullptr;
 	auto ret = device->evaluateObject(name, &result, params, 1);
-	if (ret != kIOReturnSuccess) {
+	lastThresholdResult = ret;
+	lastThresholdFallbackResult = kIOReturnSuccess;
+	bool usedFallback = ret != kIOReturnSuccess;
+	if (usedFallback) {
 		OSSafeReleaseNULL(result);
 		ret = device->evaluateObject(fallback, &result, params, 1);
+		lastThresholdFallbackResult = ret;
 	}
 	param->release();
 
 	auto data = OSDynamicCast(OSData, result);
+	if (ret == kIOReturnSuccess && !data) {
+		// The method ran but did not return a buffer.
+		if (usedFallback)
+			lastThresholdFallbackResult = kIOReturnBadMedia;
+		else
+			lastThresholdResult = kIOReturnBadMedia;
+	}
 	if (ret != kIOReturnSuccess || !data) {
 		DBGLOG("chls", "battery %d threshold method %s/%s failed %X", id, name, fallback, ret);
 		OSSafeReleaseNULL(result);

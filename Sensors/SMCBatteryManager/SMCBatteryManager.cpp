@@ -75,6 +75,7 @@ bool SMCBatteryManager::start(IOService *provider) {
 	DBGLOG("bmgr", "AppleSMC is available now");
 
 	BatteryManager::getShared()->start();
+	BatteryManager::getShared()->publishChargeLimitStatus(this);
 
 	//WARNING: watch out, key addition is sorted here!
 

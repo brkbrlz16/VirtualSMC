@@ -332,23 +332,38 @@ void BatteryManager::start() {
 
 void BatteryManager::probeChargeLimit() {
 	if (checkKernelArgument("-sbatnochls")) {
+		chargeLimitStatus = "disabled by -sbatnochls";
 		SYSLOG("chls", "charge limit support disabled by -sbatnochls");
 		return;
 	}
 
-	if (batteriesCount == 0 || !chargeLimitEventSource)
+	if (batteriesCount == 0) {
+		chargeLimitStatus = "no battery found";
 		return;
+	}
+
+	if (!chargeLimitEventSource) {
+		chargeLimitStatus = "no event source";
+		return;
+	}
 
 	uint8_t start = 0, stop = 0;
-	if (!batteries[0].getChargeThresholds(start, stop)) {
+	bool found = batteries[0].getChargeThresholds(start, stop);
+	chargeLimitProbeResult = batteries[0].lastThresholdResult;
+	chargeLimitProbeFallbackResult = batteries[0].lastThresholdFallbackResult;
+	if (!found) {
+		chargeLimitStatus = "firmware threshold method not usable";
 		SYSLOG("chls", "no firmware charge threshold method (\\GBTT or CGBT) found, charge limit not published");
 		return;
 	}
 
 	bootChargeStart = start;
 	bootChargeStop = stop;
+	firmwareNowStart = start;
+	firmwareNowStop = stop;
 	firmwareLimitAtBoot = stop > 0 && stop < 100;
 	chargeLimitSupported = true;
+	chargeLimitStatus = "supported, waiting for macOS";
 	SYSLOG("chls", "firmware charge thresholds found, current start %u stop %u", start, stop);
 }
 
@@ -370,8 +385,14 @@ void BatteryManager::applyChargeLimit() {
 		return;
 	}
 
+	chargeLimitRequests++;
+	lastRequestLimit = limit;
+	lastRequestFlags = flags;
+
 	if (!enable && firmwareLimitAtBoot && !chargeLimitAppliedByMacOS) {
 		// Do not wipe a limit set from Windows or the firmware just because macOS has none configured.
+		chargeLimitStatus = "macOS asked for no limit, kept limit set outside macOS";
+		updateChargeLimitProperty();
 		IOLockUnlock(mainLock);
 		SYSLOG("chls", "macOS requested no limit (flags 0x%02X), keeping limit set outside macOS (start %u stop %u)",
 			   flags, bootChargeStart, bootChargeStop);
@@ -385,14 +406,74 @@ void BatteryManager::applyChargeLimit() {
 	}
 
 	bool ok = batteries[0].setChargeThresholds(start, stop);
+	lastWriteResult = batteries[0].lastThresholdResult;
+	lastWriteFallbackResult = batteries[0].lastThresholdFallbackResult;
 	uint8_t nowStart = 0xFF, nowStop = 0xFF;
 	batteries[0].getChargeThresholds(nowStart, nowStop);
 	if (ok && enable)
 		chargeLimitAppliedByMacOS = true;
+	lastWriteStart = start;
+	lastWriteStop = stop;
+	lastWriteOk = ok;
+	firmwareNowStart = nowStart;
+	firmwareNowStop = nowStop;
+	chargeLimitStatus = ok ? (enable ? "limit applied" : "limit cleared") : "write failed";
+	updateChargeLimitProperty();
 	IOLockUnlock(mainLock);
 
 	SYSLOG("chls", "macOS limit %u (flags 0x%02X) -> thresholds start %u stop %u: %s, firmware now reports start %u stop %u",
 		   limit, flags, start, stop, ok ? "ok" : "FAILED", nowStart, nowStop);
+}
+
+void BatteryManager::publishChargeLimitStatus(IOService *service) {
+	IOLockLock(mainLock);
+	if (service && !chargeLimitStatusService) {
+		service->retain();
+		chargeLimitStatusService = service;
+	}
+	updateChargeLimitProperty();
+	IOLockUnlock(mainLock);
+}
+
+void BatteryManager::updateChargeLimitProperty() {
+	if (!chargeLimitStatusService)
+		return;
+
+	auto dict = OSDictionary::withCapacity(16);
+	if (!dict)
+		return;
+
+	auto setNum = [dict](const char *key, uint64_t value) {
+		auto num = OSNumber::withNumber(value, 32);
+		if (num) {
+			dict->setObject(key, num);
+			num->release();
+		}
+	};
+
+	auto str = OSString::withCString(chargeLimitStatus);
+	if (str) {
+		dict->setObject("Status", str);
+		str->release();
+	}
+	dict->setObject("Supported", chargeLimitSupported ? kOSBooleanTrue : kOSBooleanFalse);
+	setNum("ProbeResult", static_cast<uint32_t>(chargeLimitProbeResult));
+	setNum("ProbeFallbackResult", static_cast<uint32_t>(chargeLimitProbeFallbackResult));
+	setNum("BootStart", bootChargeStart);
+	setNum("BootStop", bootChargeStop);
+	setNum("Requests", chargeLimitRequests);
+	setNum("LastRequestLimit", lastRequestLimit);
+	setNum("LastRequestFlags", lastRequestFlags);
+	setNum("LastWriteStart", lastWriteStart);
+	setNum("LastWriteStop", lastWriteStop);
+	dict->setObject("LastWriteOK", lastWriteOk ? kOSBooleanTrue : kOSBooleanFalse);
+	setNum("LastWriteResult", static_cast<uint32_t>(lastWriteResult));
+	setNum("LastWriteFallbackResult", static_cast<uint32_t>(lastWriteFallbackResult));
+	setNum("FirmwareStart", firmwareNowStart);
+	setNum("FirmwareStop", firmwareNowStop);
+
+	chargeLimitStatusService->setProperty("ChargeLimit", dict);
+	dict->release();
 }
 
 bool BatteryManager::batteriesConnected() {

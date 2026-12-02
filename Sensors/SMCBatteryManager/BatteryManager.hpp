@@ -84,6 +84,12 @@ public:
 	void requestChargeLimit(uint8_t limit, uint8_t flags);
 
 	/**
+	 *  Publish charge limit diagnostics as the "ChargeLimit" property of the given service
+	 *  and keep it updated on every request.
+	 */
+	void publishChargeLimitStatus(IOService *service);
+
+	/**
 	 *  Power source interest handler type
 	 */
 	using PowerSourceInterestHandler = IOReturn (*)(void *target);
@@ -240,6 +246,29 @@ private:
 	 *  Hysteresis between stop and start thresholds in percent
 	 */
 	static constexpr uint8_t ChargeLimitHysteresis = 5;
+
+	/**
+	 *  Diagnostics, guarded by mainLock
+	 */
+	IOService *chargeLimitStatusService {nullptr};
+	const char *chargeLimitStatus {"not probed"};
+	IOReturn chargeLimitProbeResult {kIOReturnSuccess};
+	IOReturn chargeLimitProbeFallbackResult {kIOReturnSuccess};
+	uint32_t chargeLimitRequests {0};
+	uint8_t lastRequestLimit {0};
+	uint8_t lastRequestFlags {0};
+	uint8_t lastWriteStart {0};
+	uint8_t lastWriteStop {0};
+	bool lastWriteOk {false};
+	IOReturn lastWriteResult {kIOReturnSuccess};
+	IOReturn lastWriteFallbackResult {kIOReturnSuccess};
+	uint8_t firmwareNowStart {0xFF};
+	uint8_t firmwareNowStop {0xFF};
+
+	/**
+	 *  Rebuild the "ChargeLimit" property, must be guarded by mainLock
+	 */
+	void updateChargeLimitProperty();
 
 	/**
 	 *  Detect firmware charge thresholds, must be guarded by mainLock
