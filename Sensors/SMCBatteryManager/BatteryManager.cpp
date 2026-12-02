@@ -522,15 +522,24 @@ void BatteryManager::updateStateOfChargeProperty() {
 	uint32_t ecSoc = state.btInfo[0].state.ecStateOfCharge;
 	uint32_t calcSoc = state.btInfo[0].state.calculatedStateOfCharge;
 	bool applied = state.btInfo[0].state.ecStateOfChargeApplied;
+	uint32_t ecRaw = state.btInfo[0].state.ecStateOfChargeRaw;
+	uint32_t ecResult = state.btInfo[0].state.ecStateOfChargeResult;
+	uint32_t ecGood = state.btInfo[0].state.ecStateOfChargeGoodReads;
+	uint32_t ecBad = state.btInfo[0].state.ecStateOfChargeBadReads;
 	IOSimpleLockUnlock(stateLock);
 
-	if (ecSoc == lastPublishedECSoc && calcSoc == lastPublishedCalcSoc && applied == lastPublishedApplied)
+	// Good reads are not compared, so a steady state does not republish on every poll.
+	if (ecSoc == lastPublishedECSoc && calcSoc == lastPublishedCalcSoc && applied == lastPublishedApplied &&
+		ecRaw == lastPublishedECRaw && ecResult == lastPublishedECResult && ecBad == lastPublishedECBadReads)
 		return;
 	lastPublishedECSoc = ecSoc;
 	lastPublishedCalcSoc = calcSoc;
 	lastPublishedApplied = applied;
+	lastPublishedECRaw = ecRaw;
+	lastPublishedECResult = ecResult;
+	lastPublishedECBadReads = ecBad;
 
-	auto dict = OSDictionary::withCapacity(4);
+	auto dict = OSDictionary::withCapacity(8);
 	if (!dict)
 		return;
 	auto setNum = [dict](const char *key, uint64_t value) {
@@ -544,6 +553,10 @@ void BatteryManager::updateStateOfChargeProperty() {
 	setNum("CalculatedStateOfCharge", calcSoc);
 	dict->setObject("UsingECStateOfCharge", applied ? kOSBooleanTrue : kOSBooleanFalse);
 	dict->setObject("Mode", batteries[0].useECStateOfCharge ? kOSBooleanTrue : kOSBooleanFalse);
+	setNum("ECRaw", ecRaw);
+	setNum("ECResult", ecResult);
+	setNum("ECGoodReads", ecGood);
+	setNum("ECBadReads", ecBad);
 	chargeLimitStatusService->setProperty("StateOfCharge", dict);
 	dict->release();
 }

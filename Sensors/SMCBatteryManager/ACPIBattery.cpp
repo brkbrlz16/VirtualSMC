@@ -314,15 +314,24 @@ bool ACPIBattery::updateRealTimeStatus(bool quickPoll) {
 	if (fullCapacityValid && remainingValid)
 		st.calculatedStateOfCharge = st.remainingCapacity * 100 / st.lastFullChargeCapacity;
 	if (ecStateOfChargeMethod != 0) {
-		UInt32 soc = 0xFF;
-		if (device->evaluateInteger(AcpiBatteryECStateOfCharge, &soc) == kIOReturnSuccess) {
+		UInt32 soc = 0xFFFFFFFF;
+		IOReturn socResult = device->evaluateInteger(AcpiBatteryECStateOfCharge, &soc);
+		st.ecStateOfChargeResult = static_cast<uint32_t>(socResult);
+		st.ecStateOfChargeRaw = soc;
+		if (socResult == kIOReturnSuccess) {
 			ecStateOfChargeMethod = 1;
 			// 0xFF is returned while the EC is not ready; only 1..100 is a real reading.
-			if (soc >= 1 && soc <= 100)
+			if (soc >= 1 && soc <= 100) {
 				st.ecStateOfCharge = soc;
+				st.ecStateOfChargeGoodReads++;
+			} else {
+				st.ecStateOfChargeBadReads++;
+			}
 		} else if (ecStateOfChargeMethod < 0) {
 			ecStateOfChargeMethod = 0;
 			DBGLOG("acpib", "battery %d has no CRSC method", id);
+		} else {
+			st.ecStateOfChargeBadReads++;
 		}
 	}
 	if (useECStateOfCharge && st.ecStateOfCharge != 0xFF && st.calculatedStateOfCharge != 0xFF) {
