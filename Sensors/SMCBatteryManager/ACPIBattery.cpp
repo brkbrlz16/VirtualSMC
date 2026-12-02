@@ -300,6 +300,46 @@ bool ACPIBattery::updateRealTimeStatus(bool quickPoll) {
 	if (st.remainingCapacity > st.lastFullChargeCapacity)
 		st.remainingCapacity = st.lastFullChargeCapacity;
 
+	// EC's own state of charge (optional CRSC method under the battery device, see SSDT-CHLS).
+	// The firmware compares its charge thresholds against this value; Windows shows it too.
+	st.ecStateOfCharge = 0xFF;
+	st.calculatedStateOfCharge = 0xFF;
+	st.ecStateOfChargeApplied = false;
+	bool fullCapacityValid = st.lastFullChargeCapacity > 0 &&
+		st.lastFullChargeCapacity != BatteryInfo::ValueUnknown &&
+		st.lastFullChargeCapacity <= BatteryInfo::ValueMax;
+	bool remainingValid = st.remainingCapacity > 0 &&
+		st.remainingCapacity != BatteryInfo::ValueUnknown &&
+		st.remainingCapacity <= BatteryInfo::ValueMax;
+	if (fullCapacityValid && remainingValid)
+		st.calculatedStateOfCharge = st.remainingCapacity * 100 / st.lastFullChargeCapacity;
+	if (ecStateOfChargeMethod != 0) {
+		UInt32 soc = 0xFF;
+		if (device->evaluateInteger(AcpiBatteryECStateOfCharge, &soc) == kIOReturnSuccess) {
+			ecStateOfChargeMethod = 1;
+			// 0xFF is returned while the EC is not ready; only 1..100 is a real reading.
+			if (soc >= 1 && soc <= 100)
+				st.ecStateOfCharge = soc;
+		} else if (ecStateOfChargeMethod < 0) {
+			ecStateOfChargeMethod = 0;
+			DBGLOG("acpib", "battery %d has no CRSC method", id);
+		}
+	}
+	if (useECStateOfCharge && st.ecStateOfCharge != 0xFF && st.calculatedStateOfCharge != 0xFF) {
+		uint32_t delta = st.ecStateOfCharge > st.calculatedStateOfCharge ?
+			st.ecStateOfCharge - st.calculatedStateOfCharge : st.calculatedStateOfCharge - st.ecStateOfCharge;
+		// Bad readings (large jumps) keep the calculated value, so a glitch can never report a near-empty battery.
+		if (delta <= ECStateOfChargeMaxDelta) {
+			uint32_t scaled = st.lastFullChargeCapacity * st.ecStateOfCharge / 100;
+			if (scaled < 1)
+				scaled = 1;
+			if (scaled > st.lastFullChargeCapacity)
+				scaled = st.lastFullChargeCapacity;
+			st.remainingCapacity = scaled;
+			st.ecStateOfChargeApplied = true;
+		}
+	}
+
 	// Average rate calculation
 	if (supplementConfig & (1U << BSSAverageRate)) {
 		st.averageRate = st.signedAverageRateHW < 0 ? -st.signedAverageRateHW : st.signedAverageRateHW;

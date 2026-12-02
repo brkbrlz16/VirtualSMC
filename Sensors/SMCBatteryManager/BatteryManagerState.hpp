@@ -53,6 +53,12 @@ struct BatteryInfo {
 		uint32_t timeToFull {0};
 		uint32_t timeToFullHW {0};
 		uint8_t chargeLevel {0};
+		// EC's own state of charge (CRSC method), 0xFF when unknown
+		uint32_t ecStateOfCharge {0xFF};
+		// state of charge calculated from _BST remaining / last full capacity, 0xFF when unknown
+		uint32_t calculatedStateOfCharge {0xFF};
+		// remaining capacity was scaled to the EC's state of charge (-sbatrsoc)
+		bool ecStateOfChargeApplied {false};
 		uint32_t designCapacityWarning {0};
 		uint32_t designCapacityLow {0};
 		uint16_t temperatureDecikelvin {2931};
