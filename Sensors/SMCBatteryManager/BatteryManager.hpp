@@ -248,6 +248,13 @@ private:
 	static constexpr uint8_t ChargeLimitHysteresis = 5;
 
 	/**
+	 *  Huawei firmware: start/stop 0/0 selects "smart" mode (40-70), so "no limit" is written
+	 *  as the fixed 100% setting the vendor tool uses (start 95, stop 100).
+	 */
+	static constexpr uint8_t NoLimitStart = 95;
+	static constexpr uint8_t NoLimitStop  = 100;
+
+	/**
 	 *  Diagnostics, guarded by mainLock
 	 */
 	IOService *chargeLimitStatusService {nullptr};

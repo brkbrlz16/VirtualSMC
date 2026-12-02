@@ -126,7 +126,7 @@ public:
 
 	/**
 	 *  Write firmware charge thresholds (Huawei-style \\SBTT, or CSBT under the battery device).
-	 *  start 0 and stop 100 disables the limit.
+	 *  Note: on Huawei firmware start 0 / stop 100 is stored as 0/0, which selects the vendor smart mode.
 	 *
 	 *  @return true on success
 	 */

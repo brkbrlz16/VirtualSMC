@@ -399,10 +399,25 @@ void BatteryManager::applyChargeLimit() {
 		return;
 	}
 
-	uint8_t start = 0, stop = 100;
+	uint8_t start = NoLimitStart, stop = NoLimitStop;
 	if (enable) {
 		stop = limit;
-		start = limit > ChargeLimitHysteresis ? limit - ChargeLimitHysteresis : 0;
+		// Never produce start 0, which together with a small stop could select the vendor smart mode.
+		start = limit > ChargeLimitHysteresis + 1 ? limit - ChargeLimitHysteresis : 1;
+	}
+
+	// Skip the write when the firmware already has what we would write,
+	// or when no limit is requested and the firmware already charges to 100%.
+	uint8_t curStart = 0xFF, curStop = 0xFF;
+	if (batteries[0].getChargeThresholds(curStart, curStop)) {
+		firmwareNowStart = curStart;
+		firmwareNowStop = curStop;
+		if ((curStart == start && curStop == stop) || (!enable && curStop == NoLimitStop)) {
+			chargeLimitStatus = enable ? "limit already set, nothing written" : "no limit active, nothing written";
+			updateChargeLimitProperty();
+			IOLockUnlock(mainLock);
+			return;
+		}
 	}
 
 	bool ok = batteries[0].setChargeThresholds(start, stop);
