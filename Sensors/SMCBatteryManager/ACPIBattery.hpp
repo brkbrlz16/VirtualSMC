@@ -149,22 +149,6 @@ public:
 	 */
 	bool averageRateAvailable {false};
 
-	/**
-	 *  Report the EC's own state of charge (CRSC) as the battery level (-sbatrsoc)
-	 */
-	bool useECStateOfCharge {false};
-
-	/**
-	 *  CRSC method state: -1 untested, 0 missing, 1 available
-	 */
-	int8_t ecStateOfChargeMethod {-1};
-
-	/**
-	 *  Largest accepted difference between the EC's and the calculated state of charge, in percent.
-	 *  Larger differences are treated as bad readings and the calculated value is kept.
-	 */
-	static constexpr uint32_t ECStateOfChargeMaxDelta = 15;
-
 private:
 	uint32_t getNumberFromArray(OSArray *array, uint32_t index);
 
@@ -199,7 +183,6 @@ private:
 	static constexpr const char *AcpiBatteryStatus        = "_BST";
 	static constexpr const char *AcpiBatteryInfoSup       = "CBIS";
 	static constexpr const char *AcpiBatteryStatusSup     = "CBSS";
-	static constexpr const char *AcpiBatteryECStateOfCharge = "CRSC";
 	static constexpr const char *AcpiGetChargeThresholds    = "\\GBTT";
 	static constexpr const char *AcpiSetChargeThresholds    = "\\SBTT";
 	static constexpr const char *AcpiGetChargeThresholdsSup = "CGBT";

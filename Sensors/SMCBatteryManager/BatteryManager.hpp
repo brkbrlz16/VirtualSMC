@@ -285,17 +285,6 @@ private:
 	void updateChargeLimitProperty();
 
 	/**
-	 *  Publish the EC and calculated state of charge as the "StateOfCharge" property, must be guarded by mainLock
-	 */
-	void updateStateOfChargeProperty();
-	uint32_t lastPublishedECSoc {0xFFFFFFFF};
-	uint32_t lastPublishedCalcSoc {0xFFFFFFFF};
-	bool lastPublishedApplied {false};
-	uint32_t lastPublishedECRaw {0};
-	uint32_t lastPublishedECResult {0};
-	uint32_t lastPublishedECBadReads {0};
-
-	/**
 	 *  Detect firmware charge thresholds, must be guarded by mainLock
 	 */
 	void probeChargeLimit();

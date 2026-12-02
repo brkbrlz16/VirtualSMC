@@ -86,8 +86,6 @@ void BatteryManager::checkDevices() {
 	}
 	DBGLOG("bmgr", "status batteriesConnected %d externalPowerConnected %d batteriesAreFull %d", batteriesConnected, externalPowerConnected, batteriesAreFull);
 
-	updateStateOfChargeProperty();
-
 	if (decrementQuickPoll()) {
 		DBGLOG("bmgr", "quick poll");
 		timerEventSource->setTimeoutMS(ACPIBattery::QuickPollInterval);
@@ -130,7 +128,6 @@ bool BatteryManager::findBatteries() {
 				if (device) {
 					DBGLOG("bmgr", "found ACPI PNP battery %s", safeString(entry->getName()));
 					batteries[batteriesCount] = ACPIBattery(device, batteriesCount, stateLock, &state.btInfo[batteriesCount]);
-					batteries[batteriesCount].useECStateOfCharge = checkKernelArgument("-sbatrsoc");
 					batteryNotifiers[batteriesCount] = device->registerInterest(gIOGeneralInterest, acpiNotification, this);
 					if (!batteryNotifiers[batteriesCount]) {
 						SYSLOG("bmgr", "battery find is unable to register interest for battery notifications");
@@ -511,53 +508,6 @@ void BatteryManager::updateChargeLimitProperty() {
 	setNum("TestLimit", chargeLimitTestValue);
 
 	chargeLimitStatusService->setProperty("ChargeLimit", dict);
-	dict->release();
-}
-
-void BatteryManager::updateStateOfChargeProperty() {
-	if (!chargeLimitStatusService || batteriesCount == 0)
-		return;
-
-	IOSimpleLockLock(stateLock);
-	uint32_t ecSoc = state.btInfo[0].state.ecStateOfCharge;
-	uint32_t calcSoc = state.btInfo[0].state.calculatedStateOfCharge;
-	bool applied = state.btInfo[0].state.ecStateOfChargeApplied;
-	uint32_t ecRaw = state.btInfo[0].state.ecStateOfChargeRaw;
-	uint32_t ecResult = state.btInfo[0].state.ecStateOfChargeResult;
-	uint32_t ecGood = state.btInfo[0].state.ecStateOfChargeGoodReads;
-	uint32_t ecBad = state.btInfo[0].state.ecStateOfChargeBadReads;
-	IOSimpleLockUnlock(stateLock);
-
-	// Good reads are not compared, so a steady state does not republish on every poll.
-	if (ecSoc == lastPublishedECSoc && calcSoc == lastPublishedCalcSoc && applied == lastPublishedApplied &&
-		ecRaw == lastPublishedECRaw && ecResult == lastPublishedECResult && ecBad == lastPublishedECBadReads)
-		return;
-	lastPublishedECSoc = ecSoc;
-	lastPublishedCalcSoc = calcSoc;
-	lastPublishedApplied = applied;
-	lastPublishedECRaw = ecRaw;
-	lastPublishedECResult = ecResult;
-	lastPublishedECBadReads = ecBad;
-
-	auto dict = OSDictionary::withCapacity(8);
-	if (!dict)
-		return;
-	auto setNum = [dict](const char *key, uint64_t value) {
-		auto num = OSNumber::withNumber(value, 32);
-		if (num) {
-			dict->setObject(key, num);
-			num->release();
-		}
-	};
-	setNum("ECStateOfCharge", ecSoc);
-	setNum("CalculatedStateOfCharge", calcSoc);
-	dict->setObject("UsingECStateOfCharge", applied ? kOSBooleanTrue : kOSBooleanFalse);
-	dict->setObject("Mode", batteries[0].useECStateOfCharge ? kOSBooleanTrue : kOSBooleanFalse);
-	setNum("ECRaw", ecRaw);
-	setNum("ECResult", ecResult);
-	setNum("ECGoodReads", ecGood);
-	setNum("ECBadReads", ecBad);
-	chargeLimitStatusService->setProperty("StateOfCharge", dict);
 	dict->release();
 }
 
