@@ -257,6 +257,11 @@ SMC_RESULT CHNC::readAccess() {
 			reason = ReasonFull;
 		else if (known)
 			reason = ReasonLimit;
+	} else if (BatteryManager::getShared()->batteriesCount > 0 &&
+			   BatteryManager::getShared()->state.btInfo[0].connected &&
+			   (BatteryManager::getShared()->state.btInfo[0].state.state & ACPIBattery::BSTStateMask) == ACPIBattery::BSTDischarging) {
+		// Adapter connected but the battery discharges: the EC drains down to a charge limit set below the current level.
+		reason = ReasonLimit;
 	}
 	IOSimpleLockUnlock(BatteryManager::getShared()->stateLock);
 
