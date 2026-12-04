@@ -10,6 +10,75 @@
 #include <Headers/kern_util.hpp>
 #include <Headers/kern_compat.hpp>
 
+/* ------------------------------------------------------------------------
+ * Huawei MateBook 16 (EC0, PNP0C09): direct EC access.
+ *
+ * Methods in OpenCore-injected SSDTs (like SSDT-CHLS's CGBT/CSBT) stop working
+ * after an S3 wake on this machine, and the firmware's own \GBTT/\SBTT can't
+ * be called by absolute path from here (ProbeResult 0xE00002C2). So the charge
+ * thresholds and the battery temperature are read and written on the EC
+ * directly, through macOS's EC driver (the same path ACPI itself uses).
+ *   0xB0  SCRS  charge start threshold %
+ *   0xB1  TCRS  charge stop threshold %
+ *   0xAA  BTMP  battery temperature, degrees C
+ * ---------------------------------------------------------------------- */
+#ifndef kIOACPIAddressSpaceIDEmbeddedController
+#define kIOACPIAddressSpaceIDEmbeddedController 3
+#endif
+
+static constexpr uint8_t HwEcStart = 0xB0;
+static constexpr uint8_t HwEcStop  = 0xB1;
+static constexpr uint8_t HwEcBatT  = 0xAA;
+
+static IOACPIPlatformDevice *hwEc = nullptr;
+
+static IOACPIPlatformDevice *hwFindEC() {
+	if (hwEc)
+		return hwEc;
+	auto match = IOService::nameMatching("PNP0C09");
+	if (!match)
+		return nullptr;
+	auto it = IOService::getMatchingServices(match);
+	match->release();
+	if (!it)
+		return nullptr;
+	OSObject *obj;
+	while ((obj = it->getNextObject())) {
+		auto dev = OSDynamicCast(IOACPIPlatformDevice, obj);
+		if (dev) {
+			dev->retain();
+			hwEc = dev;
+			break;
+		}
+	}
+	it->release();
+	if (hwEc)
+		SYSLOG("chls", "using EC0 directly for charge thresholds and battery temperature");
+	return hwEc;
+}
+
+static IOReturn hwEcRead(uint8_t offset, uint8_t &value) {
+	auto ec = hwFindEC();
+	if (!ec)
+		return kIOReturnNoDevice;
+	UInt64 v = 0;
+	IOACPIAddress addr;
+	addr.addr64 = offset;
+	auto ret = ec->readAddressSpace(&v, kIOACPIAddressSpaceIDEmbeddedController, addr, 8, 0, 0);
+	if (ret == kIOReturnSuccess)
+		value = static_cast<uint8_t>(v & 0xFF);
+	return ret;
+}
+
+static IOReturn hwEcWrite(uint8_t offset, uint8_t value) {
+	auto ec = hwFindEC();
+	if (!ec)
+		return kIOReturnNoDevice;
+	IOACPIAddress addr;
+	addr.addr64 = offset;
+	return ec->writeAddressSpace(value, kIOACPIAddressSpaceIDEmbeddedController, addr, 8, 0, 0);
+}
+
 uint32_t ACPIBattery::getNumberFromArray(OSArray *array, uint32_t index) {
 	auto number = OSDynamicCast(OSNumber, array->getObject(index));
 	if (number)
@@ -161,6 +230,11 @@ bool ACPIBattery::getBatteryInfo(BatteryInfo &bi, bool extended) {
 	}
 	DBGLOG("acpib", "supplement config %x", supplementConfig);
 
+	// MateBook: the EC has the battery temperature even though ACPI doesn't report it.
+	uint8_t ecTemp = 0;
+	if (hwEcRead(HwEcBatT, ecTemp) == kIOReturnSuccess && ecTemp > 0 && ecTemp < 100)
+		bi.state.publishTemperatureKey = true;
+
 	bi.validateData(id);
 
 	if (!extended) {
@@ -283,6 +357,14 @@ bool ACPIBattery::updateRealTimeStatus(bool quickPoll) {
 			}
 		}
 		supplement->release();
+	}
+
+	// MateBook: real battery temperature from the EC (replaces the 2931 default).
+	uint8_t ecTemp = 0;
+	if (hwEcRead(HwEcBatT, ecTemp) == kIOReturnSuccess && ecTemp > 0 && ecTemp < 100) {
+		st.temperatureDecikelvin = static_cast<uint16_t>(ecTemp * 10 + 2731);
+		if (st.publishTemperatureKey)
+			st.temperature = ecTemp;
 	}
 
 	st.state = getNumberFromArray(status, BSTState);
@@ -553,6 +635,19 @@ OSData *ACPIBattery::evaluateThresholdMethod(const char *name, const char *fallb
 }
 
 bool ACPIBattery::getChargeThresholds(uint8_t &start, uint8_t &stop) {
+	// MateBook: EC first (survives sleep), ACPI methods only if the EC isn't reachable.
+	uint8_t s = 0, t = 0;
+	IOReturn ecRet = hwEcRead(HwEcStart, s);
+	if (ecRet == kIOReturnSuccess)
+		ecRet = hwEcRead(HwEcStop, t);
+	if (ecRet == kIOReturnSuccess) {
+		lastThresholdResult = kIOReturnSuccess;
+		lastThresholdFallbackResult = kIOReturnSuccess;
+		start = s;
+		stop = t;
+		return true;
+	}
+
 	uint8_t arg[8] {};
 	auto data = evaluateThresholdMethod(AcpiGetChargeThresholds, AcpiGetChargeThresholdsSup, arg);
 	if (!data)
@@ -574,6 +669,21 @@ bool ACPIBattery::getChargeThresholds(uint8_t &start, uint8_t &stop) {
 }
 
 bool ACPIBattery::setChargeThresholds(uint8_t start, uint8_t stop) {
+	// MateBook: EC first. Never write 0/0, which switches the EC to Huawei's smart mode (40/70).
+	if (hwFindEC()) {
+		if (start == 0 && stop == 0) {
+			lastThresholdResult = kIOReturnBadArgument;
+			return false;
+		}
+		// Start first, then stop, like the firmware's SBTT.
+		IOReturn ret = hwEcWrite(HwEcStart, start);
+		if (ret == kIOReturnSuccess)
+			ret = hwEcWrite(HwEcStop, stop);
+		lastThresholdResult = ret;
+		lastThresholdFallbackResult = kIOReturnSuccess;
+		return ret == kIOReturnSuccess;
+	}
+
 	// Bytes 0 and 1 are the WMI function ids (unused by the method), bytes 2 and 3 are start and stop.
 	uint8_t arg[8] {};
 	arg[2] = start;
