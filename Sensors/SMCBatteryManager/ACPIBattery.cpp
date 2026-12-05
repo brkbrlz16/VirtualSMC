@@ -78,68 +78,24 @@ static IOReturn hwEcRead(uint8_t offset, uint8_t &value) {
 	return ret;
 }
 
-/* MateBook: battery manufacture date (SBS format) through Huawei's own WMI
- * method GBAI (WME1 with Buffer { 2, 0x0C, 4 }), as PC Manager reads it.
- * Read once; 0 if missing or not a plausible date (then the old fallback runs). */
-static uint16_t hwManufactureDate() {
-	static bool done = false;
-	static uint16_t date = 0;
-	if (done)
-		return date;
-	auto match = IOService::nameMatching("PNP0C14");
-	if (!match)
-		return 0;
-	auto it = IOService::getMatchingServices(match);
-	match->release();
-	if (!it)
-		return 0;
-	bool tried = false;
-	OSObject *obj;
-	while ((obj = it->getNextObject())) {
-		auto dev = OSDynamicCast(IOACPIPlatformDevice, obj);
-		if (!dev)
-			continue;
-		OSObject *uid = nullptr;
-		bool huawei = false;
-		if (dev->evaluateObject("_UID", &uid) == kIOReturnSuccess && uid) {
-			auto str = OSDynamicCast(OSString, uid);
-			huawei = str && str->isEqualTo("HWMI");
-			uid->release();
+/* MateBook: read a little-endian 16-bit EC value as two bytes. The EC can update it
+ * between the two reads, so read the low byte again and retry once if it changed. */
+static IOReturn hwEcRead16(uint8_t offset, uint32_t &value) {
+	for (int attempt = 0; attempt < 2; attempt++) {
+		uint8_t lo = 0, hi = 0, lo2 = 0;
+		IOReturn ret = hwEcRead(offset, lo);
+		if (ret == kIOReturnSuccess)
+			ret = hwEcRead(offset + 1, hi);
+		if (ret == kIOReturnSuccess)
+			ret = hwEcRead(offset, lo2);
+		if (ret != kIOReturnSuccess)
+			return ret;
+		if (lo == lo2) {
+			value = lo | (static_cast<uint32_t>(hi) << 8);
+			return kIOReturnSuccess;
 		}
-		if (!huawei)
-			continue;
-		tried = true;
-		uint8_t buf[8] = { 0x02, 0x0C, 0x04, 0, 0, 0, 0, 0 };
-		auto a0 = OSNumber::withNumber(0ULL, 32);
-		auto a1 = OSNumber::withNumber(0ULL, 32);
-		auto a2 = OSData::withBytes(buf, sizeof(buf));
-		if (a0 && a1 && a2) {
-			OSObject *params[3] = { a0, a1, a2 };
-			OSObject *res = nullptr;
-			if (dev->evaluateObject("WME1", &res, params, 3) == kIOReturnSuccess && res) {
-				auto pkg = OSDynamicCast(OSArray, res);
-				auto data = pkg && pkg->getCount() >= 2 ? OSDynamicCast(OSData, pkg->getObject(1)) : nullptr;
-				if (data && data->getLength() >= 3) {
-					auto b = static_cast<const uint8_t *>(data->getBytesNoCopy());
-					uint16_t v = static_cast<uint16_t>(b[1] | (b[2] << 8));
-					uint32_t y = 1980 + (v >> 9), m = (v >> 5) & 0x0F, d = v & 0x1F;
-					if (b[0] == 0 && y >= 2015 && y <= 2035 && m >= 1 && m <= 12 && d >= 1)
-						date = v;
-					SYSLOG("acpib", "Huawei GBAI manufacture date raw 0x%04x -> %s", v, date ? "used" : "ignored");
-				}
-			}
-			if (res)
-				res->release();
-		}
-		if (a0) a0->release();
-		if (a1) a1->release();
-		if (a2) a2->release();
-		break;
 	}
-	it->release();
-	if (tried)
-		done = true;   // WMI device found: don't ask again; otherwise retry later
-	return date;
+	return kIOReturnBusy;
 }
 
 static IOReturn hwEcWrite(uint8_t offset, uint8_t value) {
@@ -307,10 +263,6 @@ bool ACPIBattery::getBatteryInfo(BatteryInfo &bi, bool extended) {
 	if (hwEcRead(HwEcBatT, ecTemp) == kIOReturnSuccess && ecTemp > 0 && ecTemp < 100)
 		bi.state.publishTemperatureKey = true;
 
-	// MateBook: real manufacture date instead of the 2016-02-29 fallback.
-	if (!bi.manufactureDate)
-		bi.manufactureDate = hwManufactureDate();
-
 	bi.validateData(id);
 
 	if (!extended) {
@@ -453,10 +405,8 @@ bool ACPIBattery::updateRealTimeStatus(bool quickPoll) {
 
 	// MateBook: real cell voltages (AppleSmartBattery CellVoltage).
 	for (uint8_t i = 0; i < 3; i++) {
-		uint8_t lo = 0, hi = 0;
-		if (hwEcRead(HwEcCell1 + 2 * i, lo) == kIOReturnSuccess &&
-			hwEcRead(HwEcCell1 + 2 * i + 1, hi) == kIOReturnSuccess) {
-			uint32_t mv = lo | (static_cast<uint32_t>(hi) << 8);
+		uint32_t mv = 0;
+		if (hwEcRead16(HwEcCell1 + 2 * i, mv) == kIOReturnSuccess) {
 			if (mv >= 2500 && mv <= 4600)
 				atomic_store_explicit(&hwCellMv[i], mv, memory_order_relaxed);
 		}
@@ -673,7 +623,7 @@ uint16_t ACPIBattery::calculateBatteryStatus() {
 				batteryInfo->state.remainingCapacity > 0 &&
 				batteryInfo->state.remainingCapacity != BatteryInfo::ValueUnknown &&
 				batteryInfo->state.remainingCapacity <= BatteryInfo::ValueMax &&
-				batteryInfo->state.remainingCapacity * 100U >= batteryInfo->state.lastFullChargeCapacity * 95U)
+				batteryInfo->state.remainingCapacity * 100U >= batteryInfo->state.lastFullChargeCapacity * FullChargePercent)
 				value |= kBFullyChargedStatusBit;
 			value |= kBTerminateChargeAlarmBit;
 		}
@@ -727,6 +677,16 @@ OSData *ACPIBattery::evaluateThresholdMethod(const char *name, const char *fallb
 	}
 
 	return data;
+}
+
+bool ACPIBattery::readECThresholds(uint8_t &start, uint8_t &stop) {
+	// MateBook: EC only, no ACPI fallback, cheap enough for every battery poll.
+	uint8_t s = 0, t = 0;
+	if (hwEcRead(HwEcStart, s) != kIOReturnSuccess || hwEcRead(HwEcStop, t) != kIOReturnSuccess)
+		return false;
+	start = s;
+	stop = t;
+	return true;
 }
 
 bool ACPIBattery::getChargeThresholds(uint8_t &start, uint8_t &stop) {

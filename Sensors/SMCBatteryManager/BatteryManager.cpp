@@ -113,6 +113,17 @@ void BatteryManager::checkDevices() {
 	}
 	DBGLOG("bmgr", "status batteriesConnected %d externalPowerConnected %d batteriesAreFull %d", batteriesConnected, externalPowerConnected, batteriesAreFull);
 
+	// MateBook: keep FirmwareStart/FirmwareStop current. Other writers (HuaweiSMC, Windows)
+	// change the EC thresholds without going through CHLS. Republish only on a change.
+	if (chargeLimitSupported && batteriesCount > 0) {
+		uint8_t s = 0, t = 0;
+		if (batteries[0].readECThresholds(s, t) && (s != firmwareNowStart || t != firmwareNowStop)) {
+			firmwareNowStart = s;
+			firmwareNowStop = t;
+			updateChargeLimitProperty();
+		}
+	}
+
 	if (decrementQuickPoll()) {
 		DBGLOG("bmgr", "quick poll");
 		timerEventSource->setTimeoutMS(ACPIBattery::QuickPollInterval);

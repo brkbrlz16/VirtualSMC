@@ -123,7 +123,7 @@ bool SMCBatteryManager::start(IOService *provider) {
 	// has charge threshold methods, otherwise macOS would believe a limit is enforced when it is not.
 	if (BatteryManager::getShared()->chargeLimitSupported)
 		VirtualSMCAPI::addKey(KeyCHLS, vsmcPlugin.data, VirtualSMCAPI::valueWithData(nullptr, 2, SmcKeyTypeHex, new CHLS, SMC_KEY_ATTRIBUTE_READ | SMC_KEY_ATTRIBUTE_WRITE));
-	// EXPERIMENT: powerd logs "Invalid notChargingReason"; expose CHNC (type/bits are a guess, value 0 = no reason).
+	// NotChargingReason (CHNC, 4 bytes). Without it powerd logs "Invalid notChargingReason". Values: see CHNC::readAccess.
 	VirtualSMCAPI::addKey(KeyCHNC, vsmcPlugin.data, VirtualSMCAPI::valueWithUint32(0, new CHNC));
 	// powerd's getTlcCounter reads ChargerData.TimeChargingThermallyLimited (SMC key CHTC, 4 bytes); nil makes it skip the charging-state update.
 	VirtualSMCAPI::addKey(KeyCHTC, vsmcPlugin.data, VirtualSMCAPI::valueWithUint32(0));

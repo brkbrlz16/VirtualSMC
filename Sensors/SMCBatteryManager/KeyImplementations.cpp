@@ -240,7 +240,7 @@ SMC_RESULT CHLC::readAccess() {
 		BatteryManager::getShared()->state.btInfo[0].state.remainingCapacity > 0 &&
 		BatteryManager::getShared()->state.btInfo[0].state.remainingCapacity != BatteryInfo::ValueUnknown &&
 		BatteryManager::getShared()->state.btInfo[0].state.remainingCapacity <= BatteryInfo::ValueMax &&
-		BatteryManager::getShared()->state.btInfo[0].state.remainingCapacity * 100 >= BatteryManager::getShared()->state.btInfo[0].state.lastFullChargeCapacity * 95U)
+		BatteryManager::getShared()->state.btInfo[0].state.remainingCapacity * 100 >= BatteryManager::getShared()->state.btInfo[0].state.lastFullChargeCapacity * ACPIBattery::FullChargePercent)
 		data[0] = 2;
 	else
 		data[0] = 1;
@@ -249,8 +249,10 @@ SMC_RESULT CHLC::readAccess() {
 }
 
 SMC_RESULT CHNC::readAccess() {
-	// EXPERIMENT v2: NotChargingReason values observed in third-party ioreg dumps (unverified on Tahoe):
-	//   0 = charging, 128 (bit 7) = no adapter, 4 = AC attached and full (>= 95%, the Huawei EC does not top up above its 95% start threshold), 16777216 (bit 24) = charge limit hold.
+	// NotChargingReason (ChargerData), verified with powerd on macOS 26 Tahoe:
+	//   0 = charging, 128 (bit 7) = no adapter, 4 = AC attached and full (>= FullChargePercent,
+	//   powerd then logs "FC detected"), bit 24 + bit 14 = held by a charge limit (powerd: "Charging On Hold").
+	//   The menu bar still shows the bolt: charging iconography is not supported on this Mac (macOS fallback).
 	enum : uint32_t {
 		ReasonNone     = 0,
 		ReasonFull     = 4,
@@ -274,7 +276,7 @@ SMC_RESULT CHNC::readAccess() {
 			st.remainingCapacity > 0 &&
 			st.remainingCapacity != BatteryInfo::ValueUnknown &&
 			st.remainingCapacity <= BatteryInfo::ValueMax;
-		if (known && st.remainingCapacity * 100U >= st.lastFullChargeCapacity * 95U)
+		if (known && st.remainingCapacity * 100U >= st.lastFullChargeCapacity * ACPIBattery::FullChargePercent)
 			reason = ReasonFull;
 		else if (known)
 			reason = ReasonLimit | ReasonOnHold;

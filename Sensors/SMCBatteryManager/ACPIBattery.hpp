@@ -141,6 +141,23 @@ public:
 	bool setChargeThresholds(uint8_t start, uint8_t stop);
 
 	/**
+	 *  MateBook: read the charge thresholds from the EC only (no ACPI fallback).
+	 *  Used on every battery poll to keep the ChargeLimit status current,
+	 *  since HuaweiSMC or Windows can change them without macOS knowing.
+	 */
+	bool readECThresholds(uint8_t &start, uint8_t &stop);
+
+	/**
+	 *  MateBook: the battery counts as fully charged from this percentage up (B0St, CHLC, CHNC).
+	 *  Do NOT raise it to 100: the Huawei EC's fixed-100% mode is really 95/100, so it does not
+	 *  top up until the battery drops below 95%. With a higher threshold the battery can sit at
+	 *  96-99%, powerd never sees "fully charged" and re-arms its 5-minute GaugingMitigationActions
+	 *  alarm (DarkWake every 5 minutes on AC). That happened with the old 98% value.
+	 *  HuaweiSMC's "Charge to Full Once" uses the same 95% point: change both together.
+	 */
+	static constexpr uint32_t FullChargePercent = 95;
+
+	/**
 	 *  Result codes of the last threshold method evaluation (absolute name, then fallback name).
 	 *  Fallback stays kIOReturnSuccess when it was not needed.
 	 */
