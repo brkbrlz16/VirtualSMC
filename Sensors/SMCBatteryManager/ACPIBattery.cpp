@@ -29,6 +29,9 @@
 static constexpr uint8_t HwEcStart = 0xB0;
 static constexpr uint8_t HwEcStop  = 0xB1;
 static constexpr uint8_t HwEcBatT  = 0xAA;
+static constexpr uint8_t HwEcAcpw  = 0x0F;   // ACPW: negotiated charger watts, 0 = none / rejected
+
+_Atomic(uint32_t) hwChargerWatts;
 
 static IOACPIPlatformDevice *hwEc = nullptr;
 
@@ -358,6 +361,11 @@ bool ACPIBattery::updateRealTimeStatus(bool quickPoll) {
 		}
 		supplement->release();
 	}
+
+	// MateBook: charger watts from the EC, used by the ACID SMC key (AdapterDetails "Watts").
+	uint8_t ecWatts = 0;
+	if (hwEcRead(HwEcAcpw, ecWatts) == kIOReturnSuccess)
+		atomic_store_explicit(&hwChargerWatts, ecWatts, memory_order_relaxed);
 
 	// MateBook: real battery temperature from the EC (replaces the 2931 default).
 	uint8_t ecTemp = 0;

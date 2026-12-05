@@ -23,6 +23,15 @@ SMC_RESULT ACID::readAccess() {
 		data[5] = 0x03;
 		data[6] = 0x10;
 		data[7] = 0x43;
+		// MateBook: real charger watts from the EC. The 8 bytes are one little-endian
+		// 64-bit value: family (bits 0-7) 0xBA, serial (8-31), revision (32-35),
+		// watts (36-43), adapter ID (44-55). The dummy above decodes to exactly
+		// FamilyCode 186, SerialNumber 0x453CBE, Revision 0, Watts 60, AdapterID 256.
+		uint32_t watts = atomic_load_explicit(&hwChargerWatts, memory_order_relaxed);
+		if (watts > 0 && watts <= 255) {
+			data[4] = static_cast<uint8_t>((data[4] & 0x0F) | ((watts & 0x0F) << 4));
+			data[5] = static_cast<uint8_t>((data[5] & 0xF0) | ((watts >> 4) & 0x0F));
+		}
 	} else {
 		memset(data, 0, size);
 	}

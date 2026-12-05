@@ -15,6 +15,13 @@
 #include <IOKit/pwr_mgt/RootDomain.h>
 #include <IOKit/IOTimerEventSource.h>
 #include "BatteryManagerState.hpp"
+#include <stdatomic.h>
+
+/**
+ *  MateBook: charger watts as reported by the EC (0x0F, ACPW), refreshed on the
+ *  battery poll (workloop). Read lock-free by the ACID SMC key. 0 = unknown.
+ */
+extern _Atomic(uint32_t) hwChargerWatts;
 
 class ACPIBattery {
 public:
