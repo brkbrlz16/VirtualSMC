@@ -33,6 +33,11 @@ static constexpr uint8_t HwEcAcpw  = 0x0F;   // ACPW: negotiated charger watts, 
 
 _Atomic(uint32_t) hwChargerWatts;
 
+// MateBook: cell voltages (mV) from the EC (0x9E/0xA0/0xA2, 3-cell pack; seen
+// in EC dumps, matching Huawei's GBAI cell values). 0 = unknown.
+static constexpr uint8_t HwEcCell1 = 0x9E;
+_Atomic(uint32_t) hwCellMv[4];
+
 static IOACPIPlatformDevice *hwEc = nullptr;
 
 static IOACPIPlatformDevice *hwFindEC() {
@@ -71,6 +76,70 @@ static IOReturn hwEcRead(uint8_t offset, uint8_t &value) {
 	if (ret == kIOReturnSuccess)
 		value = static_cast<uint8_t>(v & 0xFF);
 	return ret;
+}
+
+/* MateBook: battery manufacture date (SBS format) through Huawei's own WMI
+ * method GBAI (WME1 with Buffer { 2, 0x0C, 4 }), as PC Manager reads it.
+ * Read once; 0 if missing or not a plausible date (then the old fallback runs). */
+static uint16_t hwManufactureDate() {
+	static bool done = false;
+	static uint16_t date = 0;
+	if (done)
+		return date;
+	auto match = IOService::nameMatching("PNP0C14");
+	if (!match)
+		return 0;
+	auto it = IOService::getMatchingServices(match);
+	match->release();
+	if (!it)
+		return 0;
+	bool tried = false;
+	OSObject *obj;
+	while ((obj = it->getNextObject())) {
+		auto dev = OSDynamicCast(IOACPIPlatformDevice, obj);
+		if (!dev)
+			continue;
+		OSObject *uid = nullptr;
+		bool huawei = false;
+		if (dev->evaluateObject("_UID", &uid) == kIOReturnSuccess && uid) {
+			auto str = OSDynamicCast(OSString, uid);
+			huawei = str && str->isEqualTo("HWMI");
+			uid->release();
+		}
+		if (!huawei)
+			continue;
+		tried = true;
+		uint8_t buf[8] = { 0x02, 0x0C, 0x04, 0, 0, 0, 0, 0 };
+		auto a0 = OSNumber::withNumber(0ULL, 32);
+		auto a1 = OSNumber::withNumber(0ULL, 32);
+		auto a2 = OSData::withBytes(buf, sizeof(buf));
+		if (a0 && a1 && a2) {
+			OSObject *params[3] = { a0, a1, a2 };
+			OSObject *res = nullptr;
+			if (dev->evaluateObject("WME1", &res, params, 3) == kIOReturnSuccess && res) {
+				auto pkg = OSDynamicCast(OSArray, res);
+				auto data = pkg && pkg->getCount() >= 2 ? OSDynamicCast(OSData, pkg->getObject(1)) : nullptr;
+				if (data && data->getLength() >= 3) {
+					auto b = static_cast<const uint8_t *>(data->getBytesNoCopy());
+					uint16_t v = static_cast<uint16_t>(b[1] | (b[2] << 8));
+					uint32_t y = 1980 + (v >> 9), m = (v >> 5) & 0x0F, d = v & 0x1F;
+					if (b[0] == 0 && y >= 2015 && y <= 2035 && m >= 1 && m <= 12 && d >= 1)
+						date = v;
+					SYSLOG("acpib", "Huawei GBAI manufacture date raw 0x%04x -> %s", v, date ? "used" : "ignored");
+				}
+			}
+			if (res)
+				res->release();
+		}
+		if (a0) a0->release();
+		if (a1) a1->release();
+		if (a2) a2->release();
+		break;
+	}
+	it->release();
+	if (tried)
+		done = true;   // WMI device found: don't ask again; otherwise retry later
+	return date;
 }
 
 static IOReturn hwEcWrite(uint8_t offset, uint8_t value) {
@@ -238,6 +307,10 @@ bool ACPIBattery::getBatteryInfo(BatteryInfo &bi, bool extended) {
 	if (hwEcRead(HwEcBatT, ecTemp) == kIOReturnSuccess && ecTemp > 0 && ecTemp < 100)
 		bi.state.publishTemperatureKey = true;
 
+	// MateBook: real manufacture date instead of the 2016-02-29 fallback.
+	if (!bi.manufactureDate)
+		bi.manufactureDate = hwManufactureDate();
+
 	bi.validateData(id);
 
 	if (!extended) {
@@ -376,6 +449,17 @@ bool ACPIBattery::updateRealTimeStatus(bool quickPoll) {
 		st.temperatureDecikelvin = static_cast<uint16_t>(ecTemp * 10 + 2731);
 		if (st.publishTemperatureKey)
 			st.temperature = ecTemp;
+	}
+
+	// MateBook: real cell voltages (AppleSmartBattery CellVoltage).
+	for (uint8_t i = 0; i < 3; i++) {
+		uint8_t lo = 0, hi = 0;
+		if (hwEcRead(HwEcCell1 + 2 * i, lo) == kIOReturnSuccess &&
+			hwEcRead(HwEcCell1 + 2 * i + 1, hi) == kIOReturnSuccess) {
+			uint32_t mv = lo | (static_cast<uint32_t>(hi) << 8);
+			if (mv >= 2500 && mv <= 4600)
+				atomic_store_explicit(&hwCellMv[i], mv, memory_order_relaxed);
+		}
 	}
 
 	st.state = getNumberFromArray(status, BSTState);

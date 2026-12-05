@@ -22,6 +22,7 @@
  *  battery poll (workloop). Read lock-free by the ACID SMC key. 0 = unknown.
  */
 extern _Atomic(uint32_t) hwChargerWatts;
+extern _Atomic(uint32_t) hwCellMv[4];   // MateBook: cell voltages (mV), 0 = unknown
 
 class ACPIBattery {
 public:

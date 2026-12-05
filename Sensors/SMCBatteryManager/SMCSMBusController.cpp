@@ -190,7 +190,15 @@ IOSMBusStatus SMCSMBusController::startRequest(IOSMBusRequest *request) {
 				case kBReadCellVoltage2Cmd:
 				case kBReadCellVoltage3Cmd:
 				case kBReadCellVoltage4Cmd: {
-					setReceiveData(transaction, defaultBatteryCellVoltage);
+					// MateBook: real cell voltages from the EC (3-cell pack: cell 4 = 0)
+					size_t cell = transaction->command == kBReadCellVoltage1Cmd ? 0 :
+					              transaction->command == kBReadCellVoltage2Cmd ? 1 :
+					              transaction->command == kBReadCellVoltage3Cmd ? 2 : 3;
+					uint32_t mv = atomic_load_explicit(&hwCellMv[cell], memory_order_relaxed);
+					uint32_t first = atomic_load_explicit(&hwCellMv[0], memory_order_relaxed);
+					if (!first)
+						mv = defaultBatteryCellVoltage;   // EC not read yet: old behaviour
+					setReceiveData(transaction, static_cast<uint16_t>(mv));
 					break;
 				}
 				case kBCurrentCmd: {
