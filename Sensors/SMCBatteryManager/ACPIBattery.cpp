@@ -364,7 +364,10 @@ bool ACPIBattery::updateRealTimeStatus(bool quickPoll) {
 
 	// MateBook: charger watts from the EC, used by the ACID SMC key (AdapterDetails "Watts").
 	uint8_t ecWatts = 0;
-	if (hwEcRead(HwEcAcpw, ecWatts) == kIOReturnSuccess)
+	// Keep the last non-zero value: while a charger renegotiates (e.g. a second
+	// device joins a dual-port charger) the EC briefly reports 0, and ACID would
+	// otherwise fall back to the 60 W dummy.
+	if (hwEcRead(HwEcAcpw, ecWatts) == kIOReturnSuccess && ecWatts > 0)
 		atomic_store_explicit(&hwChargerWatts, ecWatts, memory_order_relaxed);
 
 	// MateBook: real battery temperature from the EC (replaces the 2931 default).

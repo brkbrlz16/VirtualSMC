@@ -90,6 +90,13 @@ public:
 	void publishChargeLimitStatus(IOService *service);
 
 	/**
+	 *  MateBook: tell the subscribed SMBus controller that the power source changed
+	 *  (same as an ACPI notification), so macOS re-reads the adapter details.
+	 *  Used when the charger's wattage changes while it stays connected.
+	 */
+	void notifyPowerSourceChanged();
+
+	/**
 	 *  Power source interest handler type
 	 */
 	using PowerSourceInterestHandler = IOReturn (*)(void *target);

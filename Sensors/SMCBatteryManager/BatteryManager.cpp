@@ -5,8 +5,19 @@
 //  Copyright © 2018 usrsse2. All rights reserved.
 //
 
+#include <kern/thread_call.h>
 #include "BatteryManager.hpp"
 #include <Headers/kern_time.hpp>
+
+// MateBook: see notifyPowerSourceChanged() below.
+static thread_call_t hwWattsCall = nullptr;
+static uint32_t hwLastWatts = 0;
+
+static void hwWattsNotify(thread_call_param_t p0, thread_call_param_t) {
+	auto self = static_cast<BatteryManager *>(p0);
+	if (self)
+		self->notifyPowerSourceChanged();
+}
 
 BatteryManager *BatteryManager::instance = nullptr;
 
@@ -80,9 +91,25 @@ void BatteryManager::checkDevices() {
 		externalPowerConnected = true;
 	}
 
-	if (!initialCheckDevices || externalPowerConnected != prevExternalPowerConnected) {
+	bool powerChanged = !initialCheckDevices || externalPowerConnected != prevExternalPowerConnected;
+	if (powerChanged) {
 		externalPowerNotify(externalPowerConnected);
 		prevExternalPowerConnected = externalPowerConnected;
+	}
+
+	// MateBook: re-announce the adapter when its wattage changes while connected.
+	uint32_t watts = atomic_load_explicit(&hwChargerWatts, memory_order_relaxed);
+	if (externalPowerConnected && watts != hwLastWatts) {
+		bool announce = initialCheckDevices && !powerChanged && hwLastWatts != 0;
+		hwLastWatts = watts;
+		if (announce) {
+			if (!hwWattsCall)
+				hwWattsCall = thread_call_allocate(hwWattsNotify, this);
+			if (hwWattsCall) {
+				DBGLOG("bmgr", "charger now %u W, re-announcing power source", watts);
+				thread_call_enter(hwWattsCall);
+			}
+		}
 	}
 	DBGLOG("bmgr", "status batteriesConnected %d externalPowerConnected %d batteriesAreFull %d", batteriesConnected, externalPowerConnected, batteriesAreFull);
 
@@ -99,6 +126,20 @@ void BatteryManager::checkDevices() {
 			timerEventSource->setTimeoutMS(ACPIBattery::NormalPollInterval);
 		}
 	}
+}
+
+/* MateBook: Huawei chargers first negotiate standard USB-C power (~94 W) and
+ * switch to their 135 W mode a few seconds later; a dual-port charger also
+ * changes its wattage when a second device joins. macOS reads the adapter
+ * details only when the power source changes, so it could keep a stale value.
+ * When the EC wattage changes while the charger stays connected, send the same
+ * notification an ACPI power event would, from a separate thread (no locks held). */
+
+void BatteryManager::notifyPowerSourceChanged() {
+	if (!quickPollDisabled)
+		atomic_store_explicit(&quickPoll, ACPIBattery::QuickPollCount, memory_order_release);
+	auto h = atomic_load_explicit(&handler, memory_order_acquire);
+	if (h) h(atomic_load_explicit(&handlerTarget, memory_order_acquire));
 }
 
 void BatteryManager::externalPowerNotify(bool status) {
