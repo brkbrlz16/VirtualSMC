@@ -129,8 +129,12 @@ bool SMCBatteryManager::start(IOService *provider) {
 	VirtualSMCAPI::addKey(KeyCHTC, vsmcPlugin.data, VirtualSMCAPI::valueWithUint32(0));
 
 	if (getKernelVersion() >= KernelVersion::BigSur) {
+		// MateBook: one key per cell (BC1V..BC3V, 3-cell pack) with real voltages,
+		// instead of one placeholder key per battery.
+		if (batCount > 0)
+			for (size_t c = 0; c < 3; c++)
+				VirtualSMCAPI::addKey(KeyBC1V(c+1), vsmcPlugin.data, VirtualSMCAPI::valueWithUint16(defaultBatteryCellVoltage, new BCnV(c)));
 		for (size_t i = 0; i < batCount; i++) {
-			VirtualSMCAPI::addKey(KeyBC1V(i+1), vsmcPlugin.data, VirtualSMCAPI::valueWithUint16(defaultBatteryCellVoltage));
 #if 0
 			VirtualSMCAPI::addKey(KeyD0IR(i), vsmcPlugin.data, VirtualSMCAPI::valueWithUint16(5000));
 			VirtualSMCAPI::addKey(KeyD0VM(i), vsmcPlugin.data, VirtualSMCAPI::valueWithUint16(5000));

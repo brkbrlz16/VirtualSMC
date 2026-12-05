@@ -6,6 +6,7 @@
 //
 
 #include "KeyImplementations.hpp"
+#include <IOKit/battery/AppleSmartBatteryCommands.h>
 #include "SMCBatteryManager.hpp"
 
 SMC_RESULT ACID::readAccess() {
@@ -208,6 +209,15 @@ SMC_RESULT CHBI::readAccess() {
 	IOSimpleLockLock(BatteryManager::getShared()->stateLock);
 	*ptr = OSSwapHostToBigInt16(BatteryManager::getShared()->state.btInfo[0].state.chargingCurrent);
 	IOSimpleLockUnlock(BatteryManager::getShared()->stateLock);
+	return SmcSuccess;
+}
+
+SMC_RESULT BCnV::readAccess() {
+	// MateBook: macOS builds BatteryData.CellVoltage from the BCnV keys.
+	uint32_t mv = index < 4 ? atomic_load_explicit(&hwCellMv[index], memory_order_relaxed) : 0;
+	if (!mv)
+		mv = defaultBatteryCellVoltage;   // EC not read yet: old behaviour
+	*reinterpret_cast<uint16_t *>(data) = OSSwapHostToBigInt16(static_cast<uint16_t>(mv));
 	return SmcSuccess;
 }
 
