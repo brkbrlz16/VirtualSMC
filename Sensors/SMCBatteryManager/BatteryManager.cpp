@@ -116,12 +116,19 @@ void BatteryManager::checkDevices() {
 	// MateBook: keep FirmwareStart/FirmwareStop current. Other writers (HuaweiSMC, Windows)
 	// change the EC thresholds without going through CHLS. Republish only on a change.
 	if (chargeLimitSupported && batteriesCount > 0) {
-		uint8_t s = 0, t = 0;
+		uint8_t s = 0, t = 0, soc = 0xFF;
+		bool changed = false;
 		if (batteries[0].readECThresholds(s, t) && (s != firmwareNowStart || t != firmwareNowStop)) {
 			firmwareNowStart = s;
 			firmwareNowStop = t;
-			updateChargeLimitProperty();
+			changed = true;
 		}
+		if (batteries[0].readECStateOfCharge(soc) && soc != ecStateOfCharge) {
+			ecStateOfCharge = soc;
+			changed = true;
+		}
+		if (changed)
+			updateChargeLimitProperty();
 	}
 
 	if (decrementQuickPoll()) {
@@ -274,6 +281,7 @@ IOReturn BatteryManager::acpiNotification(void *target, void *refCon, UInt32 mes
 void BatteryManager::wake() {
 	IOLockLock(mainLock);
 	checkDevices();
+	rearmChargeThresholds("wake");
 	IOLockUnlock(mainLock);
 
 	auto h = atomic_load_explicit(&handler, memory_order_acquire);
@@ -426,7 +434,43 @@ void BatteryManager::probeChargeLimit() {
 		atomic_store_explicit(&pendingChargeLimit, test, memory_order_relaxed);
 		chargeLimitEventSource->setTimeoutMS(10);
 		SYSLOG("chls", "test mode: applying limit %u from sbatchlstest", test);
+		return;
 	}
+
+	// Re-arm whatever limit the EC holds from before this boot (Windows, HuaweiSMC or macOS).
+	rearmChargeThresholds("boot");
+}
+
+void BatteryManager::rearmChargeThresholds(const char *reason) {
+	if (!chargeLimitSupported || chargeLimitTestActive || batteriesCount == 0)
+		return;
+
+	// EC only: the values are rewritten exactly as read, nothing is decided here.
+	uint8_t s = 0, t = 0;
+	if (!batteries[0].readECThresholds(s, t)) {
+		lastRearmReason = reason;
+		lastRearmOk = false;
+		updateChargeLimitProperty();
+		return;
+	}
+
+	firmwareNowStart = s;
+	firmwareNowStop = t;
+	// Skip 0/0 (smart mode) and anything that doesn't look like a valid start/stop pair.
+	if (s == 0 || t > 100 || s >= t) {
+		updateChargeLimitProperty();
+		DBGLOG("chls", "rearm (%s) skipped, EC thresholds %u/%u", reason, s, t);
+		return;
+	}
+
+	bool ok = batteries[0].setChargeThresholds(s, t);
+	rearmCount++;
+	lastRearmReason = reason;
+	lastRearmOk = ok;
+	lastRearmStart = s;
+	lastRearmStop = t;
+	updateChargeLimitProperty();
+	SYSLOG("chls", "rearm (%s): rewrote EC thresholds %u/%u: %s", reason, s, t, ok ? "ok" : "FAILED");
 }
 
 void BatteryManager::requestChargeLimit(uint8_t limit, uint8_t flags) {
@@ -525,7 +569,7 @@ void BatteryManager::updateChargeLimitProperty() {
 	if (!chargeLimitStatusService)
 		return;
 
-	auto dict = OSDictionary::withCapacity(16);
+	auto dict = OSDictionary::withCapacity(24);
 	if (!dict)
 		return;
 
@@ -558,6 +602,16 @@ void BatteryManager::updateChargeLimitProperty() {
 	setNum("FirmwareStart", firmwareNowStart);
 	setNum("FirmwareStop", firmwareNowStop);
 	setNum("TestLimit", chargeLimitTestValue);
+	setNum("ECStateOfCharge", ecStateOfCharge);
+	setNum("RearmCount", rearmCount);
+	setNum("LastRearmStart", lastRearmStart);
+	setNum("LastRearmStop", lastRearmStop);
+	dict->setObject("LastRearmOK", lastRearmOk ? kOSBooleanTrue : kOSBooleanFalse);
+	auto rr = OSString::withCString(lastRearmReason);
+	if (rr) {
+		dict->setObject("LastRearmReason", rr);
+		rr->release();
+	}
 
 	chargeLimitStatusService->setProperty("ChargeLimit", dict);
 	dict->release();

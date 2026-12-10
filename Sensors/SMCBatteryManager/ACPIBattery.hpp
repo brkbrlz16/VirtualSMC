@@ -148,6 +148,12 @@ public:
 	bool readECThresholds(uint8_t &start, uint8_t &stop);
 
 	/**
+	 *  MateBook: read the EC's own state of charge (RSOC, 0x9A), the value its thresholds
+	 *  compare against. Diagnostic only.
+	 */
+	bool readECStateOfCharge(uint8_t &soc);
+
+	/**
 	 *  MateBook: the battery counts as fully charged from this percentage up (B0St, CHLC, CHNC).
 	 *  Do NOT raise it to 100: the Huawei EC's fixed-100% mode is really 95/100, so it does not
 	 *  top up until the battery drops below 95%. With a higher threshold the battery can sit at

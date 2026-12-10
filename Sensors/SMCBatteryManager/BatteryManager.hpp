@@ -285,6 +285,19 @@ private:
 	IOReturn lastWriteFallbackResult {kIOReturnSuccess};
 	uint8_t firmwareNowStart {0xFF};
 	uint8_t firmwareNowStop {0xFF};
+	uint8_t ecStateOfCharge {0xFF};
+	uint32_t rearmCount {0};
+	const char *lastRearmReason {"none"};
+	bool lastRearmOk {false};
+	uint8_t lastRearmStart {0};
+	uint8_t lastRearmStop {0};
+
+	/**
+	 *  MateBook: write the thresholds the EC already holds back to it, unchanged.
+	 *  After a restart (and possibly sleep) the EC keeps the values in 0xB0/0xB1 but stops
+	 *  enforcing them until they are written again. Must be guarded by mainLock.
+	 */
+	void rearmChargeThresholds(const char *reason);
 
 	/**
 	 *  Rebuild the "ChargeLimit" property, must be guarded by mainLock
