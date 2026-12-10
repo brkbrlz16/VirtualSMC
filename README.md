@@ -28,8 +28,10 @@ All changes are in `Sensors/SMCBatteryManager`.
   (time thermally limited). Verified against powerd on Tahoe.
 - **macOS charge limit (`CHLS`)** mapped to the EC thresholds: a limit L becomes start
   L−5 / stop L, "no limit" becomes 95/100. It never writes 0/0 (that switches the EC to
-  Huawei's smart mode, 40/70), skips writes that change nothing, and keeps a limit that was
-  set outside macOS (Windows PC Manager, HuaweiSMC) when macOS only asks for "no limit".
+  Huawei's smart mode, 40/70) and skips writes that change nothing. When macOS asks for
+  "no limit" (which powerd also does at every startup) the EC goes back to 95/100, even if a
+  limit was set before the restart. To hold a limit regardless of macOS, use HuaweiSMC's
+  custom limit, which re-applies its value.
 - **Thresholds re-armed at startup and after every wake.** After a restart the EC keeps the
   values in `0xB0`/`0xB1` but stops enforcing them until they are written again (the battery
   then charges past the limit). The kext writes the values the EC already holds back to it,
