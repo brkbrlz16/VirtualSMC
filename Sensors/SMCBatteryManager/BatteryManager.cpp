@@ -498,15 +498,9 @@ void BatteryManager::applyChargeLimit() {
 	lastRequestLimit = limit;
 	lastRequestFlags = flags;
 
-	if (!enable && firmwareLimitAtBoot && !chargeLimitAppliedByMacOS && !chargeLimitTestActive) {
-		// Do not wipe a limit set from Windows or the firmware just because macOS has none configured.
-		chargeLimitStatus = "macOS asked for no limit, kept limit set outside macOS";
-		updateChargeLimitProperty();
-		IOLockUnlock(mainLock);
-		SYSLOG("chls", "macOS requested no limit (flags 0x%02X), keeping limit set outside macOS (start %u stop %u)",
-			   flags, bootChargeStart, bootChargeStop);
-		return;
-	}
+	// A "no limit" request always restores 95/100. A limit found at boot is not kept: it may have been
+	// macOS's own limit from before the restart, and keeping it could leave the battery stuck at the limit.
+	// To hold a limit regardless of macOS, use HuaweiSMC's custom limit (it re-applies its value).
 
 	uint8_t start = NoLimitStart, stop = NoLimitStop;
 	if (enable) {
