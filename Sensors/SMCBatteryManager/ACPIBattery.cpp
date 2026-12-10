@@ -28,7 +28,7 @@
 
 static constexpr uint8_t HwEcStart = 0xB0;
 static constexpr uint8_t HwEcStop  = 0xB1;
-static constexpr uint8_t HwEcRsoc  = 0x9A;   // RSOC: the EC's own state of charge in %, used by its charge thresholds
+static constexpr uint8_t HwEcRsoc  = 0x98;   // RSOC: the EC's own state of charge in %, used by its charge thresholds
 static constexpr uint8_t HwEcBatT  = 0xAA;
 static constexpr uint8_t HwEcAcpw  = 0x0F;   // ACPW: negotiated charger watts, 0 = none / rejected
 
