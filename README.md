@@ -1,44 +1,87 @@
-VirtualSMC
-========
+VirtualSMC – Huawei MateBook 16 battery fork
+============================================
 
-[![Build Status](https://github.com/acidanthera/VirtualSMC/actions/workflows/main.yml/badge.svg?branch=master)](https://github.com/acidanthera/VirtualSMC/actions) [![Scan Status](https://scan.coverity.com/projects/16571/badge.svg?flat=1)](https://scan.coverity.com/projects/16571)
+> **Unofficial fork** of [acidanthera/VirtualSMC](https://github.com/acidanthera/VirtualSMC).
+> Only the **SMCBatteryManager** plugin is modified, for **one laptop**: the
+> **Huawei MateBook 16 (AMD Ryzen 7 5800H)** running **macOS 26 Tahoe** with OpenCore.
+> For any other machine, use the [official VirtualSMC releases](https://github.com/acidanthera/VirtualSMC/releases).
 
-Advanced Apple SMC emulator in the kernel. Requires [Lilu](https://github.com/vit9696/Lilu) for full functioning.
+## ⚠️ Do not use this on other laptops
 
-English (Current)  
-[简体中文](README_zh.md)  
+This SMCBatteryManager reads and **writes** embedded controller (EC) registers directly
+(charge thresholds at `0xB0`/`0xB1`, plus temperature, charger and cell voltage registers).
+These offsets are specific to this Huawei model's EC. The code does not check the machine
+model: on a different laptop the same registers mean something else, and writing to them
+can cause unpredictable behaviour. VirtualSMC itself and the other plugins are unchanged.
 
-#### Features
-- Supports macOS 10.4 and newer (10.9 and newer is recommended)
-- Implements MMIO protocol and interrupt-based responses for compatibility with modern OS
-- Properly reports key attributes and r/w protection in the keys
-- Allows tuning on per-model basis and allows to use different SMC generations
-- Extensible by the plugins for sensor and key addition support
-- Enables `smcdebug=XX` boot argument support on 10.9
-- Replaces hardware SMC it finds (to disable SMC entirely you need to flash a dedicated firmware)
+## What is different from upstream
 
-#### Boot arguments
-- Add `-vsmcdbg` to enable debug printing (available in DEBUG binaries).
-- Add `-vsmcoff` to switch off all the Lilu enhancements.
-- Add `-vsmcbeta` to enable Lilu enhancements on unsupported OS (26 and below are enabled by default).
-- Add `-vsmcrpt` to report about missing SMC keys to the system log.
-- Add `-vsmccomp` to prefer existing hardware SMC implementation if found.
-- Add `vsmcgen=X` to force exposing X-gen SMC device (1 and 2 are supported).
-- Add `vsmchbkp=X` to set HBKP dumping mode (0 - off, 1 - normal, 2 - without encryption).
-- Add `vsmcslvl=X` to set value serialisation level (0 - off, 1 - normal, 2 - with sensitive data (default)).
-- Add `smcdebug=0xff` to enable AppleSMC debug information printing.
-- Add `watchdog=0` to disable WatchDog timer (if you get accidental reboots).
+All changes are in `Sensors/SMCBatteryManager`.
 
-#### Credits
-- [Apple](https://www.apple.com) for macOS
-- [netkas](http://netkas.org) for the original idea of creating a software SMC emulator
-- [CupertinoNet](https://github.com/CupertinoNet) for reversing most of MMIO protocol and SMC headers
-- [Alex Ionescu](https://github.com/ionescu007) for the initial reverse of SMC firmware
-- [07151129](https://github.com/07151129) for co-devoloping VirtualSMC and invaluable help during the research
-- [lvs1974](https://github.com/lvs1974) for developing laptop sensor support
-- [usr-sse2](https://github.com/usr-sse2) for developing laptop sensor support
-- [joedmru](https://github.com/joedmru) for developing Super I/O chips support
-- [theopolis](https://github.com/theopolis) for [smc-fuzzer](https://github.com/theopolis/smc-fuzzer) tool
-- [kokke](https://github.com/kokke) for [tiny-AES-c](https://github.com/kokke/tiny-AES-c)
-- [vit9696](https://github.com/vit9696) for [Lilu.kext](https://github.com/vit9696/Lilu) and this software
-- Additional big thanks go to all the contributors and researchers involved in Apple SMC exploration!
+- **No 5-minute DarkWakes on AC.** The battery counts as fully charged from 95%
+  (`FullChargePercent`), because the Huawei EC's fixed-100% mode is really 95/100 and does
+  not top up above 95%. With a higher threshold, powerd never saw "fully charged" and woke
+  the Mac every 5 minutes (`GaugingMitigationActions`). The RTC patch is not needed, so
+  Power Nap and DarkWake keep working.
+- **Charger status keys powerd expects:** `CHNC` (NotChargingReason: 0 charging,
+  128 no adapter, 4 full, bit 24 + bit 14 held by a charge limit) and `CHTC`
+  (time thermally limited). Verified against powerd on Tahoe.
+- **macOS charge limit (`CHLS`)** mapped to the EC thresholds: a limit L becomes start
+  L−5 / stop L, "no limit" becomes 95/100. It never writes 0/0 (that switches the EC to
+  Huawei's smart mode, 40/70), skips writes that change nothing, and keeps a limit that was
+  set outside macOS (Windows PC Manager, HuaweiSMC) when macOS only asks for "no limit".
+- **Thresholds re-armed at startup and after every wake.** After a restart the EC keeps the
+  values in `0xB0`/`0xB1` but stops enforcing them until they are written again (the battery
+  then charges past the limit). The kext writes the values the EC already holds back to it,
+  unchanged: 2 bytes per boot and per wake, no polling.
+- **Direct EC access** through macOS's EC driver, so it keeps working after sleep
+  (methods injected by an SSDT stopped working after S3 on this machine). No SSDT is needed.
+- **Real values instead of placeholders:** charger wattage (`ACID`, e.g. 135 W, refreshed
+  when the charger renegotiates), battery temperature (`TB0T`) and per-cell voltages
+  (`BC1V`–`BC3V`, `BatteryData.CellVoltage`).
+
+## Requirements
+
+- [Lilu](https://github.com/acidanthera/Lilu)
+- `VirtualSMC.kext` and `SMCBatteryManager.kext` **from the same build** of this repo
+- [ECEnabler](https://github.com/1Revenger1/ECEnabler) (the battery fields in this laptop's ACPI are multi-byte)
+- Optional: [HuaweiSMC](https://github.com/brkbrlz16/HuaweiSMCGUI) for a custom charge limit
+  and battery details in System Settings. When its custom limit is on, it overrides the
+  macOS charge limit.
+
+## Boot arguments
+
+- `-sbatnochls` – don't publish `CHLS` (no macOS charge limit support).
+- `sbatchlstest=N` (50–100) – test mode: apply limit N once at boot and ignore macOS
+  requests for that boot. `100` restores 95/100. Remove it after testing.
+
+## Checking that it works
+
+```bash
+# Charge limit status (FirmwareStart/FirmwareStop are the live EC thresholds)
+ioreg -rc SMCBatteryManager -w0 | grep -oE '"(Status|Supported|Requests|LastRequestLimit|FirmwareStart|FirmwareStop|ECStateOfCharge|RearmCount|LastRearmReason|LastRearmOK)"=[^,}]*'
+
+# What macOS sees
+ioreg -rn AppleSmartBattery -w0 | grep -E '"(FullyCharged|ExternalConnected|ChargerData)"'
+
+# Gauging wakes while asleep on AC (should not repeat every ~5 minutes)
+pmset -g log | grep -E "DarkWake|GaugingMitigation" | tail -20
+```
+
+`ECStateOfCharge` is the EC's own percentage (what its thresholds compare against),
+`RearmCount` / `LastRearmReason` show the startup and wake re-arms.
+
+Expected: on AC at full, `FullyCharged = Yes` and `NotChargingReason = 4`; on battery, `128`;
+held at a limit, `16793600`.
+
+Known and harmless: `kSMCKeyNotFound` for gas-gauge keys (left out on purpose),
+`Failed to write to key bvt0`, `UsableBottomOcv`. The menu bar keeps the charging bolt
+while held at a limit, because macOS doesn't support charging iconography on this Mac.
+
+## Credits and license
+
+VirtualSMC is made by [vit9696](https://github.com/vit9696) and the
+[acidanthera](https://github.com/acidanthera) contributors. See the
+[upstream README](https://github.com/acidanthera/VirtualSMC#readme) for documentation of
+VirtualSMC and its plugins. This fork is distributed under the same license as upstream;
+see [LICENSE.txt](LICENSE.txt).
