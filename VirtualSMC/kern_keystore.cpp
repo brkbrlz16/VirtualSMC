@@ -14,6 +14,178 @@
 
 #include "kern_keys.hpp"
 #include "kern_keystore.hpp"
+#include "kern_vsmc.hpp"
+
+#include <IOKit/IOLocks.h>
+#include <kern/clock.h>
+#include <kern/thread_call.h>
+#include <libkern/c++/OSNumber.h>
+#include <libkern/c++/OSString.h>
+
+/**
+ *  MateBook fork: key trace for finding keys that clients ask for but don't get.
+ *  Enabled only with the -vsmckeytrace boot argument. When disabled, every hook is a single
+ *  flag check. Lists are kept in fixed arrays, newest first, and published on the VirtualSMC
+ *  service from a thread call at most once per second (no polling: only after an access).
+ *
+ *  missing-keys    keys that don't exist (any operation), 4-character names
+ *  missing-detail  the same with the operation: "TB2T r" (r read, w write, i key info)
+ *  denied-keys     keys that exist but failed: "KEY op rc" (rc 133 not readable, 134 not writable, other = plugin error)
+ *  recent-keys     every key accessed successfully: "KEY type size op", shows what a client read and in which format
+ */
+namespace KeyTrace {
+	struct Entry {
+		uint32_t key;
+		uint32_t type;
+		uint32_t size;
+		uint32_t op;
+		uint32_t result;
+	};
+
+	static constexpr size_t MissingMax = 64;
+	static constexpr size_t DeniedMax = 32;
+	static constexpr size_t RecentMax = 128;
+
+	static Entry missing[MissingMax];
+	static Entry denied[DeniedMax];
+	static Entry recent[RecentMax];
+	static size_t missingCount, deniedCount, recentCount;
+	static uint64_t missingTotal, deniedTotal;
+
+	static bool enabled {false};
+	static IOSimpleLock *lock {nullptr};
+	static thread_call_t call {nullptr};
+	static _Atomic(bool) pending;
+
+	// Move an existing entry for the same key to the front, or insert a new one (dropping the oldest when full).
+	static void put(Entry *arr, size_t &count, size_t max, const Entry &e) {
+		size_t idx = count;
+		for (size_t i = 0; i < count; i++) {
+			if (arr[i].key == e.key) {
+				idx = i;
+				break;
+			}
+		}
+		if (idx == count) {
+			if (count < max)
+				count++;
+			idx = count - 1;
+		}
+		for (size_t i = idx; i > 0; i--)
+			arr[i] = arr[i - 1];
+		arr[0] = e;
+	}
+
+	static void fourcc(uint32_t v, char out[5]) {
+		auto b = reinterpret_cast<const char *>(&v);
+		for (size_t i = 0; i < 4; i++)
+			out[i] = (b[i] >= 0x20 && b[i] <= 0x7E) ? b[i] : '?';
+		out[4] = '\0';
+	}
+
+	static void setArray(IOService *svc, const char *name, const Entry *arr, size_t count, int fmt) {
+		auto a = OSArray::withCapacity(static_cast<unsigned int>(count ? count : 1));
+		if (!a)
+			return;
+		for (size_t i = 0; i < count; i++) {
+			char k[5], t[5], buf[40];
+			fourcc(arr[i].key, k);
+			if (fmt == 0)
+				snprintf(buf, sizeof(buf), "%s", k);
+			else if (fmt == 1)
+				snprintf(buf, sizeof(buf), "%s %c", k, static_cast<char>(arr[i].op));
+			else if (fmt == 2)
+				snprintf(buf, sizeof(buf), "%s %c %u", k, static_cast<char>(arr[i].op), arr[i].result);
+			else {
+				fourcc(arr[i].type, t);
+				snprintf(buf, sizeof(buf), "%s %s %u %c", k, t, arr[i].size, static_cast<char>(arr[i].op));
+			}
+			auto s = OSString::withCString(buf);
+			if (s) {
+				a->setObject(s);
+				s->release();
+			}
+		}
+		svc->setProperty(name, a);
+		a->release();
+	}
+
+	static void setNumber(IOService *svc, const char *name, uint64_t value) {
+		auto n = OSNumber::withNumber(value, 64);
+		if (n) {
+			svc->setProperty(name, n);
+			n->release();
+		}
+	}
+
+	static void publish(thread_call_param_t, thread_call_param_t) {
+		atomic_store_explicit(&pending, false, memory_order_release);
+		auto svc = VirtualSMC::getService();
+		if (!svc)
+			return;
+
+		// Snapshot under the lock, build the properties outside of it.
+		static Entry m[MissingMax], d[DeniedMax], r[RecentMax];
+		size_t mc, dc, rc;
+		uint64_t mt, dt;
+		auto st = IOSimpleLockLockDisableInterrupt(lock);
+		mc = missingCount; dc = deniedCount; rc = recentCount;
+		mt = missingTotal; dt = deniedTotal;
+		memcpy(m, missing, sizeof(Entry) * mc);
+		memcpy(d, denied, sizeof(Entry) * dc);
+		memcpy(r, recent, sizeof(Entry) * rc);
+		IOSimpleLockUnlockEnableInterrupt(lock, st);
+
+		setArray(svc, "missing-keys", m, mc, 0);
+		setArray(svc, "missing-detail", m, mc, 1);
+		setArray(svc, "denied-keys", d, dc, 2);
+		setArray(svc, "recent-keys", r, rc, 3);
+		setNumber(svc, "missing-keys-total", mt);
+		setNumber(svc, "denied-keys-total", dt);
+	}
+
+	static void schedule() {
+		bool expected = false;
+		if (atomic_compare_exchange_strong(&pending, &expected, true)) {
+			uint64_t deadline = 0;
+			clock_interval_to_deadline(1, kSecondScale, &deadline);
+			thread_call_enter_delayed(call, deadline);
+		}
+	}
+
+	enum Kind { Missing, Denied, Recent };
+
+	static void record(Kind kind, SMC_KEY key, uint32_t type, uint32_t size, char op, uint32_t result) {
+		Entry e {key, type, size, static_cast<uint32_t>(op), result};
+		auto st = IOSimpleLockLockDisableInterrupt(lock);
+		if (kind == Missing) {
+			put(missing, missingCount, MissingMax, e);
+			missingTotal++;
+		} else if (kind == Denied) {
+			put(denied, deniedCount, DeniedMax, e);
+			deniedTotal++;
+		} else {
+			put(recent, recentCount, RecentMax, e);
+		}
+		IOSimpleLockUnlockEnableInterrupt(lock, st);
+		schedule();
+	}
+
+	static bool init() {
+		atomic_init(&pending, false);
+		lock = IOSimpleLockAlloc();
+		call = thread_call_allocate(publish, nullptr);
+		if (!lock || !call) {
+			SYSLOG("kstore", "key trace: allocation failed, disabled");
+			return false;
+		}
+		SYSLOG("kstore", "key trace enabled by -vsmckeytrace");
+		return true;
+	}
+}
+
+#define KEYTRACE(kind, key, type, size, op, result) \
+	do { if (KeyTrace::enabled) KeyTrace::record(KeyTrace::kind, (key), (type), (size), (op), (result)); } while (0)
 
 bool VirtualSMCKeystore::init(const OSDictionary *mainprops, const OSDictionary *userprops, const SMCInfo &info, const char *board, int model, bool whbkp) {
 	deviceInfo = info;
@@ -50,6 +222,9 @@ bool VirtualSMCKeystore::init(const OSDictionary *mainprops, const OSDictionary 
 	int tmp;
 	if (lilu_get_boot_args("-vsmcrpt", &tmp, sizeof(tmp)))
 		reportMissingKeys = true;
+
+	if (lilu_get_boot_args("-vsmckeytrace", &tmp, sizeof(tmp)))
+		KeyTrace::enabled = KeyTrace::init();
 
 	if (!lilu_get_boot_args("vsmcslvl", &serLevel, sizeof(serLevel)) || serLevel > SerializeLevel::Confidential) {
 		DBGLOG("kstore", "no serialiser lvl argument, using normal");
@@ -744,20 +919,29 @@ SMC_RESULT VirtualSMCKeystore::readValueByName(SMC_KEY key, const VirtualSMCValu
 		auto currval = atomic_load_explicit(&kv->value, memory_order_relaxed);
 
 		// Check if readable
-		if (!(currval->attr & SMC_KEY_ATTRIBUTE_READ))
+		if (!(currval->attr & SMC_KEY_ATTRIBUTE_READ)) {
+			KEYTRACE(Denied, key, currval->type, currval->size, 'r', SmcNotReadable);
 			return SmcNotReadable;
+		}
 		
 		// Check if privately readable
 		if (currval->attr & SMC_KEY_ATTRIBUTE_PRIVATE_READ &&
 			(!static_cast<VirtualSMCValueKPST *>(valueKPST)->unlocked() ||
-			 OSSwapInt32(*reinterpret_cast<uint32_t *>(valueEPCI->data) & 0xFF00) == 0xF000))
-		return SmcNotReadable;
+			 OSSwapInt32(*reinterpret_cast<uint32_t *>(valueEPCI->data) & 0xFF00) == 0xF000)) {
+			KEYTRACE(Denied, key, currval->type, currval->size, 'r', SmcNotReadable);
+			return SmcNotReadable;
+		}
 		
 		// Update internal buffers
 		res = currval->readAccess();
-		if (res == SmcSuccess)
+		if (res == SmcSuccess) {
 			value = currval;
+			KEYTRACE(Recent, key, currval->type, currval->size, 'r', 0);
+		} else {
+			KEYTRACE(Denied, key, currval->type, currval->size, 'r', res);
+		}
 	} else {
+		KEYTRACE(Missing, key, 0, 0, 'r', res);
 		SYSLOG_COND(reportMissingKeys || ADDPR(debugEnabled), "kstore", "key [%c%c%c%c] not found for reading",
 					reinterpret_cast<char *>(&key)[0], reinterpret_cast<char *>(&key)[1],
 					reinterpret_cast<char *>(&key)[2], reinterpret_cast<char *>(&key)[3]);
@@ -787,21 +971,30 @@ SMC_RESULT VirtualSMCKeystore::writeValueByName(SMC_KEY key, const SMC_DATA *dat
 		auto currval = atomic_load_explicit(&kv->value, memory_order_relaxed);
 
 		// Check if writable
-		if (!(currval->attr & SMC_KEY_ATTRIBUTE_WRITE))
+		if (!(currval->attr & SMC_KEY_ATTRIBUTE_WRITE)) {
+			KEYTRACE(Denied, key, currval->type, currval->size, 'w', SmcNotWritable);
 			return SmcNotWritable;
+		}
 		
 		// Check if privately writable
 		if (currval->attr & SMC_KEY_ATTRIBUTE_PRIVATE_WRITE &&
 			(!static_cast<VirtualSMCValueKPST *>(valueKPST)->unlocked() ||
-			 OSSwapInt32(*reinterpret_cast<uint32_t *>(valueEPCI->data) & 0xFF00) == 0xF000))
+			 OSSwapInt32(*reinterpret_cast<uint32_t *>(valueEPCI->data) & 0xFF00) == 0xF000)) {
+			KEYTRACE(Denied, key, currval->type, currval->size, 'w', SmcNotReadable);
 			return SmcNotReadable;
+		}
 		
 		// Update internal buffers
 		res = currval->writeAccess();
 		if (res == SmcSuccess) {
 			res = currval->update(data);
 		}
+		if (res == SmcSuccess)
+			KEYTRACE(Recent, key, currval->type, currval->size, 'w', 0);
+		else
+			KEYTRACE(Denied, key, currval->type, currval->size, 'w', res);
 	} else {
+		KEYTRACE(Missing, key, 0, 0, 'w', res);
 		SYSLOG_COND(reportMissingKeys || ADDPR(debugEnabled), "kstore", "key [%c%c%c%c] not found for writing",
 					reinterpret_cast<char *>(&key)[0], reinterpret_cast<char *>(&key)[1],
 					reinterpret_cast<char *>(&key)[2], reinterpret_cast<char *>(&key)[3]);
@@ -828,7 +1021,9 @@ SMC_RESULT VirtualSMCKeystore::getInfoByName(SMC_KEY key, SMC_DATA_SIZE &size, S
 			attr &= ~SMC_KEY_ATTRIBUTE_READ;
 		if ((attr & SMC_KEY_ATTRIBUTE_PRIVATE_WRITE) && epciStrip && !static_cast<VirtualSMCValueKPST *>(valueKPST)->unlocked())
 			attr &= ~SMC_KEY_ATTRIBUTE_WRITE;
+		KEYTRACE(Recent, key, type, size, 'i', 0);
 	} else {
+		KEYTRACE(Missing, key, 0, 0, 'i', res);
 		SYSLOG_COND(reportMissingKeys || ADDPR(debugEnabled), "kstore", "key [%c%c%c%c] not found for info",
 					reinterpret_cast<char *>(&key)[0], reinterpret_cast<char *>(&key)[1],
 					reinterpret_cast<char *>(&key)[2], reinterpret_cast<char *>(&key)[3]);

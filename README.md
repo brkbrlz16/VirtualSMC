@@ -12,7 +12,8 @@ This SMCBatteryManager reads and **writes** embedded controller (EC) registers d
 (charge thresholds at `0xB0`/`0xB1`, plus temperature, charger and cell voltage registers).
 These offsets are specific to this Huawei model's EC. The code does not check the machine
 model: on a different laptop the same registers mean something else, and writing to them
-can cause unpredictable behaviour. VirtualSMC itself and the other plugins are unchanged.
+can cause unpredictable behaviour. The other plugins are unchanged; VirtualSMC itself only gains an
+optional, off-by-default key trace for debugging (see `-vsmckeytrace`).
 
 ## What is different from upstream
 
@@ -53,6 +54,11 @@ All changes are in `Sensors/SMCBatteryManager`.
 
 ## Boot arguments
 
+- `-vsmckeytrace` – debugging aid in VirtualSMC itself, off by default. Publishes on the VirtualSMC
+  service which keys clients asked for: `missing-keys` (don't exist, newest first), `missing-detail`
+  (with r/w/i for read/write/key info), `denied-keys` (exist but failed, with the SMC result code),
+  `recent-keys` (accessed successfully, with type and size) and the totals. Read it with
+  `ioreg -r -c VirtualSMC -l -w0 | grep -E "missing|denied|recent"`.
 - `-sbatnochls` – don't publish `CHLS` (no macOS charge limit support).
 - `sbatchlstest=N` (50–100) – test mode: apply limit N once at boot and ignore macOS
   requests for that boot. `100` restores 95/100. Remove it after testing.

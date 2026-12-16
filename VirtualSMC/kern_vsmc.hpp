@@ -259,6 +259,15 @@ public:
 	}
 
 	/**
+	 *  MateBook fork: the VirtualSMC service, used to publish the key trace properties.
+	 *
+	 *  @return service or nullptr before start
+	 */
+	static IOService *getService() {
+		return instance;
+	}
+
+	/**
 	 *  Reports whether instance is available.
 	 *
 	 *  @return true on success
