@@ -25,7 +25,7 @@ extern _Atomic(uint32_t) hwChargerWatts;
 extern _Atomic(uint32_t) hwCellMv[4];   // MateBook: cell voltages (mV), 0 = unknown
 
 /**
- *  MateBook (AC-N/AC-W, off with -batnoacn): active charging port from the EC port voltages,
+ *  MateBook (AC-N/AC-W, on with -batacn): active charging port from the EC port voltages,
  *  refreshed on the battery poll only when hwPortTracking is on. 0 = none, 1 = lower port
  *  (EC port 1, 0xD0), 2 = upper port (EC port 2, 0xD2). Read lock-free by the AC-W key.
  */

@@ -59,12 +59,14 @@ All changes are in `Sensors/SMCBatteryManager`.
   (with r/w/i for read/write/key info), `denied-keys` (exist but failed, with the SMC result code),
   `recent-keys` (accessed successfully, with type and size) and the totals. Read it with
   `ioreg -r -c VirtualSMC -l -w0 | grep -E "missing|denied|recent"`.
-- `-sbatnochls` – don't publish `CHLS` (no macOS charge limit support).
-- `-batnoacn` – turns off `AC-N` / `AC-W`, which are on by default. `AC-N` = 2 (charging USB-C
+- `-batnochls` – don't publish `CHLS` (no macOS charge limit support).
+- `-batacn` – experimental, off by default: publishes `AC-N` / `AC-W`. `AC-N` = 2 (charging USB-C
   ports), `AC-W` (`si8`) = active port (1 = lower, 2 = upper, -1 = no charger), read from the EC port
-  voltages (0xD0/0xD2) on the battery poll. On real Macs `AC-N` signals the newer per-port charger
-  keys, so if charging, the charge limit, sleep or dark wakes change, boot with `-batnoacn`.
-  Note: boot-args starting with `-s` (like `-sbatnochls`) did not reach the kernel on this machine.
+  voltages (0xD0/0xD2) on the battery poll. Off by default because on real Macs `AC-N` switches
+  macOS to the per-port charger keys (`D1VR`, `D1is`… – real MacBookPro16,x have no `ACID`), which
+  this fork doesn't provide, so System Information loses the charger wattage.
+- Note: boot-args starting with `-s` never reached the kernel on this machine, so the fork's own
+  flags avoid that prefix.
 - `sbatchlstest=N` (50–100) – test mode: apply limit N once at boot and ignore macOS
   requests for that boot. `100` restores 95/100. Remove it after testing.
 

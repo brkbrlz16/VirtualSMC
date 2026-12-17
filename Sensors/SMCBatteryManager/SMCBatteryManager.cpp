@@ -81,16 +81,17 @@ bool SMCBatteryManager::start(IOService *provider) {
 
 	const auto adaptCount = BatteryManager::getShared()->adapterCount;
 
-	// MateBook: AC-N together with AC-W, on by default, disabled with -batnoacn.
-	// AC-N may make powerd look for more per-port AC-* keys; use -vsmckeytrace to check.
+	// MateBook: AC-N together with AC-W, OFF by default, enabled with -batacn.
+	// With AC-N, macOS reads adapter details from the per-port D1/D2 key family instead of ACID
+	// (real MacBookPro16,x have no ACID), so System Information loses the charger wattage.
 	// Sorted order: "AC-N" < "AC-W" < "ACEN" ('-' sorts before letters).
 	// The flag deliberately doesn't start with "-s": such boot-args never reached the kernel here.
 	int acnFlag = 0;
-	if (adaptCount > 0 && !lilu_get_boot_args("-batnoacn", &acnFlag, sizeof(acnFlag))) {
+	if (adaptCount > 0 && lilu_get_boot_args("-batacn", &acnFlag, sizeof(acnFlag))) {
 		hwPortTracking = true;
 		VirtualSMCAPI::addKey(KeyAC_N, vsmcPlugin.data, VirtualSMCAPI::valueWithUint8(HwChargePortCount, new AC_N));
 		VirtualSMCAPI::addKey(KeyAC_W, vsmcPlugin.data, VirtualSMCAPI::valueWithSint8(-1, new AC_W));
-		SYSLOG("bmgr", "AC-N/AC-W enabled (disable with -batnoacn)");
+		SYSLOG("bmgr", "AC-N/AC-W enabled by -batacn");
 	}
 
 	if (adaptCount > 0) {

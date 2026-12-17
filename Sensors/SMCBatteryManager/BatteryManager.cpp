@@ -391,9 +391,11 @@ void BatteryManager::start() {
 }
 
 void BatteryManager::probeChargeLimit() {
-	if (checkKernelArgument("-sbatnochls")) {
-		chargeLimitStatus = "disabled by -sbatnochls";
-		SYSLOG("chls", "charge limit support disabled by -sbatnochls");
+	// Doesn't start with "-s": such boot-args never reached the kernel on this machine.
+	int noChlsFlag = 0;
+	if (lilu_get_boot_args("-batnochls", &noChlsFlag, sizeof(noChlsFlag))) {
+		chargeLimitStatus = "disabled by -batnochls";
+		SYSLOG("chls", "charge limit support disabled by -batnochls");
 		return;
 	}
 
