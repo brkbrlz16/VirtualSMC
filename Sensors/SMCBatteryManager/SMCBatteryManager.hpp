@@ -33,6 +33,7 @@ class EXPORT SMCBatteryManager : public IOService {
 	 *  Key name declarations
 	 */
 	static constexpr SMC_KEY KeyAC_N = SMC_MAKE_IDENTIFIER('A','C','-','N');
+	static constexpr SMC_KEY KeyAC_W = SMC_MAKE_IDENTIFIER('A','C','-','W');
 	static constexpr SMC_KEY KeyACEN = SMC_MAKE_IDENTIFIER('A','C','E','N');
 	static constexpr SMC_KEY KeyACFP = SMC_MAKE_IDENTIFIER('A','C','F','P');
 	static constexpr SMC_KEY KeyACID = SMC_MAKE_IDENTIFIER('A','C','I','D');
@@ -70,7 +71,7 @@ class EXPORT SMCBatteryManager : public IOService {
 #if 0
 	static constexpr SMC_KEY KeyBNCB = SMC_MAKE_IDENTIFIER('B','N','C','B');
 	static constexpr SMC_KEY KeyCHII = SMC_MAKE_IDENTIFIER('C','H','I','I');
-	static constexpr SMC_KEY KeyAC_W = SMC_MAKE_IDENTIFIER('A','C','-','W');
+	// KeyAC_W is declared above (MateBook: used with -sbatacn)
 	static constexpr SMC_KEY KeyD0PT(size_t i) { return SMC_MAKE_IDENTIFIER('D',KeyIndexes[i],'P','T'); }
 	static constexpr SMC_KEY KeyD0BD(size_t i) { return SMC_MAKE_IDENTIFIER('D',KeyIndexes[i],'B','D'); }
 	static constexpr SMC_KEY KeyD0ER(size_t i) { return SMC_MAKE_IDENTIFIER('D',KeyIndexes[i],'E','R'); }
