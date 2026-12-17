@@ -84,7 +84,9 @@ bool SMCBatteryManager::start(IOService *provider) {
 	// MateBook, experimental: AC-N together with AC-W, only with -sbatacn (off by default).
 	// AC-N may make powerd look for more per-port AC-* keys; use -vsmckeytrace to check.
 	// Sorted order: "AC-N" < "AC-W" < "ACEN" ('-' sorts before letters).
-	if (adaptCount > 0 && checkKernelArgument("-sbatacn")) {
+	// Read with lilu_get_boot_args, the same way the working -vsmckeytrace and sbatchlstest flags are read.
+	int acnFlag = 0;
+	if (adaptCount > 0 && lilu_get_boot_args("-sbatacn", &acnFlag, sizeof(acnFlag))) {
 		hwPortTracking = true;
 		VirtualSMCAPI::addKey(KeyAC_N, vsmcPlugin.data, VirtualSMCAPI::valueWithUint8(HwChargePortCount, new AC_N));
 		VirtualSMCAPI::addKey(KeyAC_W, vsmcPlugin.data, VirtualSMCAPI::valueWithSint8(-1, new AC_W));
