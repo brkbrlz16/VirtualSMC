@@ -48,13 +48,13 @@ SMC_RESULT ACIN::readAccess() {
 }
 
 SMC_RESULT AC_N::readAccess() {
-	// MateBook, experimental (-sbatacn): number of USB-C ports that can charge the laptop.
+	// MateBook (AC-N/AC-W, off with -batnoacn): number of USB-C ports that can charge the laptop.
 	data[0] = HwChargePortCount;
 	return SmcSuccess;
 }
 
 SMC_RESULT AC_W::readAccess() {
-	// MateBook, experimental (-sbatacn): "winner port", the index of the active adapter port.
+	// MateBook (AC-N/AC-W, off with -batnoacn): "winner port", the index of the active adapter port.
 	// si8 like real Macs: 1 or 2, -1 (0xFF) when no charger. EC order: 1 = lower, 2 = upper.
 	IOSimpleLockLock(BatteryManager::getShared()->stateLock);
 	auto extConnected = BatteryManager::getShared()->externalPowerConnected();

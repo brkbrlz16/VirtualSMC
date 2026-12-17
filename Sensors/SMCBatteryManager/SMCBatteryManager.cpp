@@ -81,16 +81,16 @@ bool SMCBatteryManager::start(IOService *provider) {
 
 	const auto adaptCount = BatteryManager::getShared()->adapterCount;
 
-	// MateBook, experimental: AC-N together with AC-W, only with -sbatacn (off by default).
+	// MateBook: AC-N together with AC-W, on by default, disabled with -batnoacn.
 	// AC-N may make powerd look for more per-port AC-* keys; use -vsmckeytrace to check.
 	// Sorted order: "AC-N" < "AC-W" < "ACEN" ('-' sorts before letters).
-	// Read with lilu_get_boot_args, the same way the working -vsmckeytrace and sbatchlstest flags are read.
+	// The flag deliberately doesn't start with "-s": such boot-args never reached the kernel here.
 	int acnFlag = 0;
-	if (adaptCount > 0 && lilu_get_boot_args("-sbatacn", &acnFlag, sizeof(acnFlag))) {
+	if (adaptCount > 0 && !lilu_get_boot_args("-batnoacn", &acnFlag, sizeof(acnFlag))) {
 		hwPortTracking = true;
 		VirtualSMCAPI::addKey(KeyAC_N, vsmcPlugin.data, VirtualSMCAPI::valueWithUint8(HwChargePortCount, new AC_N));
 		VirtualSMCAPI::addKey(KeyAC_W, vsmcPlugin.data, VirtualSMCAPI::valueWithSint8(-1, new AC_W));
-		SYSLOG("bmgr", "experimental AC-N/AC-W enabled by -sbatacn");
+		SYSLOG("bmgr", "AC-N/AC-W enabled (disable with -batnoacn)");
 	}
 
 	if (adaptCount > 0) {

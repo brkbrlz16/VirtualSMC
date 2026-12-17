@@ -401,7 +401,7 @@ bool ACPIBattery::updateRealTimeStatus(bool quickPoll) {
 	if (hwEcRead(HwEcAcpw, ecWatts) == kIOReturnSuccess && ecWatts > 0)
 		atomic_store_explicit(&hwChargerWatts, ecWatts, memory_order_relaxed);
 
-	// MateBook, experimental (-sbatacn): which USB-C port the charger is on, for AC-W.
+	// MateBook (AC-N/AC-W, off with -batnoacn): which USB-C port the charger is on, for AC-W.
 	// Same rule as HuaweiSMC: the port that shows a voltage is the charging one, upper port first.
 	// UCPS (0xCF) is not used: it stays 0 while charging. The port currents don't follow the load.
 	if (hwPortTracking) {
