@@ -60,6 +60,11 @@ All changes are in `Sensors/SMCBatteryManager`.
   `recent-keys` (accessed successfully, with type and size) and the totals. Read it with
   `ioreg -r -c VirtualSMC -l -w0 | grep -E "missing|denied|recent"`.
 - `-sbatnochls` – don't publish `CHLS` (no macOS charge limit support).
+- `-sbatacn` – **experimental**, off by default. Publishes `AC-N` = 2 (charging USB-C ports) and
+  `AC-W` (`si8`, the active port: 1 = lower, 2 = upper, -1 = no charger), read from the EC port
+  voltages (0xD0/0xD2) on the battery poll. On real Macs `AC-N` signals the newer per-port charger
+  keys, so powerd may start asking for `AC-*` keys this fork doesn't provide. Test together with
+  `-vsmckeytrace`, and remove it if charging, the charge limit, sleep or dark wakes change.
 - `sbatchlstest=N` (50–100) – test mode: apply limit N once at boot and ignore macOS
   requests for that boot. `100` restores 95/100. Remove it after testing.
 

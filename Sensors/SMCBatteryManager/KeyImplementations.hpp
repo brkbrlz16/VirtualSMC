@@ -23,6 +23,7 @@ public:
 };
 
 class AC_N : public BatKey { protected: SMC_RESULT readAccess() override; };
+class AC_W : public BatKey { protected: SMC_RESULT readAccess() override; };
 class ACID : public BatKey { protected: SMC_RESULT readAccess() override; };
 class ACIN : public BatKey { protected: SMC_RESULT readAccess() override; };
 

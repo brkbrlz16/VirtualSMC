@@ -37,7 +37,12 @@ _Atomic(uint32_t) hwChargerWatts;
 // MateBook: cell voltages (mV) from the EC (0x9E/0xA0/0xA2, 3-cell pack; seen
 // in EC dumps, matching Huawei's GBAI cell values). 0 = unknown.
 static constexpr uint8_t HwEcCell1 = 0x9E;
+static constexpr uint8_t HwEcPort1Mv = 0xD0;   // USB-C port 1 (lower) voltage, mV, 16-bit
+static constexpr uint8_t HwEcPort2Mv = 0xD2;   // USB-C port 2 (upper) voltage, mV, 16-bit
+static constexpr uint32_t HwPortPresentMv = 4000; // a port with VBUS above this is the charging one
 _Atomic(uint32_t) hwCellMv[4];
+_Atomic(uint32_t) hwActivePort;
+bool hwPortTracking {false};
 
 static IOACPIPlatformDevice *hwEc = nullptr;
 
@@ -395,6 +400,18 @@ bool ACPIBattery::updateRealTimeStatus(bool quickPoll) {
 	// otherwise fall back to the 60 W dummy.
 	if (hwEcRead(HwEcAcpw, ecWatts) == kIOReturnSuccess && ecWatts > 0)
 		atomic_store_explicit(&hwChargerWatts, ecWatts, memory_order_relaxed);
+
+	// MateBook, experimental (-sbatacn): which USB-C port the charger is on, for AC-W.
+	// Same rule as HuaweiSMC: the port that shows a voltage is the charging one, upper port first.
+	// UCPS (0xCF) is not used: it stays 0 while charging. The port currents don't follow the load.
+	if (hwPortTracking) {
+		uint32_t upperMv = 0, lowerMv = 0, port = 0;
+		if (hwEcRead16(HwEcPort2Mv, upperMv) == kIOReturnSuccess && upperMv > HwPortPresentMv)
+			port = 2;
+		else if (hwEcRead16(HwEcPort1Mv, lowerMv) == kIOReturnSuccess && lowerMv > HwPortPresentMv)
+			port = 1;
+		atomic_store_explicit(&hwActivePort, port, memory_order_relaxed);
+	}
 
 	// MateBook: real battery temperature from the EC (replaces the 2931 default).
 	uint8_t ecTemp = 0;

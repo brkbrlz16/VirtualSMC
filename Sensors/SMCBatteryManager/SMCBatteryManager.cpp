@@ -79,10 +79,18 @@ bool SMCBatteryManager::start(IOService *provider) {
 
 	//WARNING: watch out, key addition is sorted here!
 
-	//FIXME: This needs to be implemented along with AC-W!
-	// VirtualSMCAPI::addKey(KeyAC_N, vsmcPlugin.data, VirtualSMCAPI::valueWithUint8(0, new AC_N(batteryManager)));
-
 	const auto adaptCount = BatteryManager::getShared()->adapterCount;
+
+	// MateBook, experimental: AC-N together with AC-W, only with -sbatacn (off by default).
+	// AC-N may make powerd look for more per-port AC-* keys; use -vsmckeytrace to check.
+	// Sorted order: "AC-N" < "AC-W" < "ACEN" ('-' sorts before letters).
+	if (adaptCount > 0 && checkKernelArgument("-sbatacn")) {
+		hwPortTracking = true;
+		VirtualSMCAPI::addKey(KeyAC_N, vsmcPlugin.data, VirtualSMCAPI::valueWithUint8(HwChargePortCount, new AC_N));
+		VirtualSMCAPI::addKey(KeyAC_W, vsmcPlugin.data, VirtualSMCAPI::valueWithSint8(-1, new AC_W));
+		SYSLOG("bmgr", "experimental AC-N/AC-W enabled by -sbatacn");
+	}
+
 	if (adaptCount > 0) {
 		VirtualSMCAPI::addKey(KeyACEN, vsmcPlugin.data, VirtualSMCAPI::valueWithUint8(0, new ACIN));
 		VirtualSMCAPI::addKey(KeyACFP, vsmcPlugin.data, VirtualSMCAPI::valueWithFlag(false, new ACIN));
